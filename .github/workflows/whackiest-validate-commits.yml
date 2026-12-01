@@ -1,0 +1,20 @@
+name: wHACKiest — Validate commits
+
+on:
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  commit-messages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate wHACKiest commit format
+        run: |
+          git fetch origin main:origin/main 2>/dev/null || true
+          BASE="${{ github.event.pull_request.base.ref }}"
+          git fetch origin "${BASE}:origin/${BASE}" 2>/dev/null || true
+          python tools/whackiest/validate_pr_commits.py "origin/${BASE}"

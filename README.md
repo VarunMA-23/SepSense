@@ -253,6 +253,60 @@ React + Vite, D3 charts, plain CSS, light/dark themes.
 
 The classifier uses 23 features with `LOW` / `MEDIUM` / `HIGH` / `CRITICAL` alert levels. Predictions are throttled to reduce alert fatigue.
 
+<!-- WHACKIEST-AUTO:BEGIN -->
+## Project snapshot (wHACKiest auto-generated)
+
+_Last updated: 2026-12-01 14:15 UTC. Manual sections above/below this block are preserved._
+
+### Problem context
+
+**Category:** AI/ML + real-time web application (healthcare monitoring prototype)
+
+Sepsense streams hospital-style clinical events (MIMIC replay or synthetic adapters) through Kafka,
+scores sepsis risk in near real time, and surfaces vitals, labs, alerts, optional RAG recommendations,
+and an optional Clinical World Model for counterfactual trajectory simulation. The goal is a credible
+local demo of streaming ML + live clinical dashboards without claiming production clinical readiness.
+
+### Classification
+
+**AI/ML** | **Real-time web application** | **Clinical decision support (RAG)**
+
+### Technology stack
+
+- Python 3.11+ (FastAPI, uvicorn)
+- React + Vite
+- D3.js charts
+- Redpanda/Kafka (local or Confluent)
+- XGBoost streaming classifier
+- SepsisAgent GRU World Model (optional)
+- RAG: ChromaDB + local embeddings + Gemini
+
+### Key capabilities
+
+- Synthetic + MIMIC replay data-source adapters
+- Unified Kafka consumer with SSE vitals/labs/alerts
+- Live monitoring dashboard with per-patient vitals
+- World Model counterfactual simulation UI
+- Local stack scripts (`run-all.sh` / `stop-all.sh`)
+
+### AI/ML notes
+
+- 23-feature XGBoost model with SOFA-style signals and alert throttling
+- Optional GRU world model for simulated trajectories (not blended into live vitals)
+- Synthetic vs replay provenance exposed in the UI
+
+### Security & data
+
+- Do not commit `_data/`, `.env`, API keys, or MIMIC credentials
+- Prototype only — not validated for clinical deployment
+
+### Commit convention (wHACKiest)
+
+Use `<prefix>: <description>` — e.g. `brainwave: extend world model worker`, `unbreak: fix vitals SSE backlog`, `scribble: update setup guide`.
+
+Install hooks: `pip install pre-commit && pre-commit install -t pre-commit -t prepare-commit-msg -t commit-msg`
+
+<!-- WHACKIEST-AUTO:END -->
 ## Data notice
 
 MIMIC-IV data requires credentialed access. Keep `_data/` private and never commit database files, credentials or API keys.

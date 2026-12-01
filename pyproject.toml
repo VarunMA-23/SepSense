@@ -48,7 +48,7 @@ where = ["."]
 include = ["Sepsense*", "adapters*"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0.0"]
+dev = ["pytest>=8.0.0", "pre-commit>=4.0.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
