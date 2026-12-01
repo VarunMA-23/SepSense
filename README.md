@@ -26,32 +26,45 @@ This is a local prototype intended for a very small group of users. It has no Do
 
 ## Prerequisites
 
-- Python 3.11+
-- Node.js 18+
-- `uv` for Python dependencies
-- A Kafka cluster with credentials (Confluent Cloud works)
-- `mimic_demo.db` from MIMIC-IV demo data
-- Optional: MongoDB Atlas and a Gemini API key for RAG recommendations
+- **Python 3.11+**
+- **Node.js 18+** and npm
+- **uv** (Python package manager)
+- **Kafka cluster** credentials (e.g., Confluent Cloud)
+- **MIMIC-IV demo SQLite DB** (`mimic_demo.db`)
+- Optional for RAG recommendations: **MongoDB Atlas** + **Gemini API key**
 
-## Local setup
+## Setup
 
-1. Install Python dependencies:
+### 1. Install Python dependencies
+
+From the repository root:
 
 ```bash
 uv sync
+```
+
+Activate the virtual environment:
+
+```bash
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+
+# macOS/Linux
 source .venv/bin/activate
 ```
 
-2. Add your local files to `_data/`:
+### 2. Add local data/config files
+
+Create/populate `_data/` (gitignored):
 
 ```text
 _data/
-  mimic_demo.db       # MIMIC-IV demo SQLite database
-  kafka_config.json   # Kafka credentials
-  rag_config.json     # optional, enables RAG recommendations
+  mimic_demo.db       # Required: MIMIC-IV demo SQLite database
+  kafka_config.json   # Required: Kafka credentials
+  rag_config.json     # Optional: enables RAG recommendations
 ```
 
-`kafka_config.json` shape:
+`_data/kafka_config.json`:
 
 ```json
 {
@@ -63,7 +76,7 @@ _data/
 }
 ```
 
-`rag_config.json` shape:
+`_data/rag_config.json` (optional):
 
 ```json
 {
@@ -78,35 +91,49 @@ _data/
 }
 ```
 
-Environment variables override the JSON files with the `SEPSENSE_` prefix, for example `SEPSENSE_KAFKA_BOOTSTRAP_SERVERS` and `SEPSENSE_GEMINI_API_KEY`.
+Environment variables override config files with the `SEPSENSE_` prefix (e.g., `SEPSENSE_KAFKA_BOOTSTRAP_SERVERS`, `SEPSENSE_GEMINI_API_KEY`).
 
-3. Train the model if the artifacts are not present:
+### 3. Prepare ML artifacts (if missing)
+
+Train the local model:
 
 ```bash
 python -m ml.training.train_local
 ```
 
-This writes `sepsis_model.pkl`, `imputer.pkl`, `label_encoder.pkl` and `feature_names.json` to `ml/models/local/`.
+This writes `sepsis_model.pkl`, `imputer.pkl`, `label_encoder.pkl`, and `feature_names.json` to `ml/models/local/`.
 
-4. Ingest the guideline PDFs if you configured RAG:
+### 4. Ingest RAG guidelines (optional)
+
+If `rag_config.json` is configured:
 
 ```bash
 python -m rag.ingest_guidelines
 ```
 
-## Run locally
+## Run the application
 
-Start the backend and producer in separate terminals:
+Run the services in **separate terminals** from the repository root (with the Python env activated).
+
+### 1. Start backend API (consumer + SSE)
 
 ```bash
 uvicorn backend.api.main:app --reload --port 8000
 ```
 
+- API: `http://localhost:8000`
+- Health check: `http://localhost:8000/health`
+
+### 2. Start producer service (simulation clock + Kafka producer)
+
 ```bash
 uvicorn producer_service.main:app --reload --port 9001
 ```
 
-Start the frontend:
+- Producer service: `http://localhost:9001`
+- Health check: `http://localhost:9001/health`
+
+### 3. Start frontend dashboard
 
 ```bash
 cd frontend
@@ -114,13 +141,25 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`. Set `VITE_API_URL` in `frontend/.env` if your backend is not at `http://localhost:8000`.
+- Frontend: `http://localhost:5173`
 
-To preview with preloaded sample patients instead of the live stream, set `VITE_DEMO_MODE=true` in `frontend/.env` and restart Vite. Set it to `false` when connecting the real backend.
+## Frontend configuration
+
+Create `frontend/.env` as needed:
+
+```env
+# Backend API URL (default: http://localhost:8000)
+VITE_API_URL=http://localhost:8000
+
+# true = preloaded demo data, false = live backend stream
+VITE_DEMO_MODE=false
+```
+
+Restart Vite after changing `.env`.
 
 ## Run a simulation
 
-Use the dashboard's **Controls** panel, or call the producer service directly:
+Use the dashboard **Controls** panel, or start via API:
 
 ```bash
 curl -X POST http://localhost:9001/start \
@@ -133,11 +172,34 @@ curl -X POST http://localhost:9001/start \
   }'
 ```
 
-Stop it with `POST http://localhost:9001/stop`.
+Stop simulation:
+
+```bash
+curl -X POST http://localhost:9001/stop
+```
+
+## Useful endpoints
+
+| Service | Endpoint | Purpose |
+| --- | --- | --- |
+| Backend | `GET /health` | Backend/consumer status |
+| Backend | `GET /api/simulation/status` | Simulation status (proxied) |
+| Backend | `GET /stream/*` | SSE streams for dashboard |
+| Producer | `GET /status` | Producer status |
+| Producer | `POST /start` | Start simulation |
+| Producer | `POST /stop` | Stop simulation |
+
+## Troubleshooting
+
+- **Kafka config not found**: ensure `_data/kafka_config.json` exists, or set `SEPSENSE_KAFKA_*` env vars.
+- **Producer service unavailable**: start producer on port `9001` before starting simulation from backend/dashboard.
+- **No live data in UI**: set `VITE_DEMO_MODE=false`, confirm backend/producer are running, and check browser console/network.
+- **Missing model artifacts**: run `python -m ml.training.train_local`.
+- **RAG disabled/unavailable**: verify `_data/rag_config.json` or `SEPSENSE_RAG_*`/MongoDB/Gemini settings.
 
 ## Frontend notes
 
-The UI is built with React and Vite. D3 powers the timeline and charts. Styling is plain CSS with a small token file, no UI framework, no animation library and no external font downloads. It supports light and dark themes via a local toggle.
+The UI is built with React and Vite. D3 powers the timeline and charts. Styling is plain CSS with tokens, no UI framework, and no external font downloads. It supports light and dark themes via a local toggle.
 
 ## Model details
 
