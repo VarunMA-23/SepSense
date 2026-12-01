@@ -256,7 +256,7 @@ The classifier uses 23 features with `LOW` / `MEDIUM` / `HIGH` / `CRITICAL` aler
 <!-- WHACKIEST-AUTO:BEGIN -->
 ## Project snapshot (wHACKiest auto-generated)
 
-_Last updated: 2026-12-01 15:57 UTC. Manual sections above/below this block are preserved._
+_Last updated: 2026-12-01 20:16 UTC. Manual sections above/below this block are preserved._
 
 ### Problem context
 
