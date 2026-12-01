@@ -17,13 +17,10 @@ export function MonitoringSummary({
   clinicalEventFeed,
   simulationTime,
 }) {
-  const [activeSource, setActiveSource] = useState('—');
+  const [activeSource, setActiveSource] = useState(demoMode ? 'Demo (static)' : '—');
 
   useEffect(() => {
-    if (demoMode) {
-      setActiveSource('Demo (static)');
-      return undefined;
-    }
+    if (demoMode) return undefined;
     let active = true;
     const load = async () => {
       try {

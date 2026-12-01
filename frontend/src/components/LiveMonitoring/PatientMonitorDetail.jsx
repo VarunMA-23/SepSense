@@ -106,7 +106,7 @@ export function PatientMonitorDetail({ patient, endTime, onClose }) {
         </div>
 
         {detailTab === 'world-model' ? (
-          <WorldModelPanel patient={patient} />
+          <WorldModelPanel key={patient.patient?.subject_id} patient={patient} />
         ) : (
           <>
         <LocationStrip location={location} />
@@ -186,7 +186,7 @@ export function PatientMonitorDetail({ patient, endTime, onClose }) {
               unit={ch.unit}
               points={vitals[ch.key].points}
               windowMinutes={chartWindow}
-              endTime={null}
+              endTime={chartEnd}
               height={140}
             />
           ))}

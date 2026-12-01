@@ -138,7 +138,7 @@ const PatientDetailPanel = ({ patient, icuStays = [], onClose, chartevents = [] 
 
       {/* World Model panel */}
       {activeTab === 'future' && (
-        <WorldModelPanel patient={patient} />
+        <WorldModelPanel key={patient.patient?.subject_id} patient={patient} />
       )}
 
       {/* Clinical timeline (original content) — hidden when future tab active */}
@@ -314,6 +314,7 @@ const PatientDetailPanel = ({ patient, icuStays = [], onClose, chartevents = [] 
           </>
         )}
       </div>
+      </>)}
     </div>
   );
 };
@@ -908,7 +909,6 @@ const SepsisRiskChart = ({ alerts, formatFullDateTime, subjectId, getRecommendat
           </div>
         </div>
       )}
-      </>)}
     </div>
   );
 };

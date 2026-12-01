@@ -61,7 +61,10 @@ export function PatientMonitorCard({
   const chartEnd =
     patientChartEndTime(patient, endTime) || vitalLatest || patientLastEventTime(patient) || endTime;
   const freshnessAnchor = parseClinicalTime(vitalLatest || chartEnd);
-  const nowMs = Number.isNaN(freshnessAnchor) ? Date.now() : freshnessAnchor;
+  const clockFallback = parseClinicalTime(endTime || chartEnd);
+  const nowMs = Number.isNaN(freshnessAnchor)
+    ? (Number.isNaN(clockFallback) ? 0 : clockFallback)
+    : freshnessAnchor;
 
   return (
     <article

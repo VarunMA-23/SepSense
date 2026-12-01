@@ -122,13 +122,8 @@ export default function WorldModelPanel({ patient, onClose }) {
 
   const [horizonSteps, setHorizonSteps]   = useState(6);
   const [activeScenario, setActiveScenario] = useState('baseline');
-  const [hasRun, setHasRun]               = useState(false);
   const [localMessage, setLocalMessage]   = useState('');
-
-  useEffect(() => {
-    setHasRun(false);
-    setLocalMessage('');
-  }, [patientId]);
+  const hasRun = Boolean(simulation?.trajectories?.length);
 
   useEffect(() => {
     if (!patientId) return undefined;
@@ -150,7 +145,6 @@ export default function WorldModelPanel({ patient, onClose }) {
         'No vitals or labs for this patient yet. Start a data source (e.g. Synthetic Generator), '
         + 'wait until vitals appear on the live monitor, then run again.'
       );
-      setHasRun(false);
       return;
     }
 
@@ -159,18 +153,10 @@ export default function WorldModelPanel({ patient, onClose }) {
       staticFeatures:     staticFeats,
       horizonSteps,
     });
-    if (result?.trajectories?.length) {
-      setHasRun(true);
-    } else if (result) {
+    if (result && !result?.trajectories?.length) {
       setLocalMessage('Simulation finished but returned no trajectories.');
     }
   }, [patient, horizonSteps, runSimulation, status?.observation_count]);
-
-  useEffect(() => {
-    if (simulation?.trajectories?.length) {
-      setHasRun(true);
-    }
-  }, [simulation]);
 
   // -------------------------------------------------------------------------
   // Derived data
