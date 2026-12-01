@@ -2,7 +2,7 @@ name: wHACKiest — Validate commits
 
 on:
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, Testing]
 
 jobs:
   commit-messages:
@@ -13,8 +13,9 @@ jobs:
           fetch-depth: 0
 
       - name: Validate wHACKiest commit format
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          git fetch origin main:origin/main 2>/dev/null || true
-          BASE="${{ github.event.pull_request.base.ref }}"
-          git fetch origin "${BASE}:origin/${BASE}" 2>/dev/null || true
-          python tools/whackiest/validate_pr_commits.py "origin/${BASE}"
+          set -euo pipefail
+          git fetch origin "${{ github.event.pull_request.base.ref }}"
+          python tools/whackiest/validate_pr_commits.py "${BASE_SHA}"

@@ -10,9 +10,9 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 
-from tools.whackiest.prefixes import PREFIXES, PREFIX_PURPOSE
+from tools.whackiest.prefixes import ACCEPTED_PREFIXES, PREFIXES, PREFIX_PURPOSE, commit_subject_regex
 
-_MSG_RE = re.compile(r"^(" + "|".join(PREFIXES) + r"):\s+.{3,}")
+_MSG_RE = commit_subject_regex()
 _MERGE_RE = re.compile(r"^Merge (branch|remote-tracking|pull request)", re.I)
 _REVERT_RE = re.compile(r"^Revert ", re.I)
 
@@ -44,7 +44,10 @@ def main() -> int:
 
     print("wHACKiest: commit message must match '<prefix>: <description>'", file=sys.stderr)
     print(f"  Got: {subject!r}", file=sys.stderr)
-    print("  Allowed prefixes:", ", ".join(f"{p} ({PREFIX_PURPOSE[p]})" for p in PREFIXES), file=sys.stderr)
+    challenge = ", ".join(f"{p} ({PREFIX_PURPOSE[p]})" for p in PREFIXES)
+    extra = ", ".join(p for p in ACCEPTED_PREFIXES if p not in PREFIXES)
+    print("  wHACKiest prefixes:", challenge, file=sys.stderr)
+    print("  Also accepted (aliases):", extra, file=sys.stderr)
     print("  Example: brainwave: implement prediction pipeline", file=sys.stderr)
     return 1
 

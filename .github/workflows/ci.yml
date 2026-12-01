@@ -2,13 +2,15 @@ name: CI
 
 on:
   push:
-    branches: [main, develop, "feature/**"]
+    branches: [main, develop, "feature/**", Testing]
+    paths-ignore:
+      - "README.md"
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, Testing]
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -21,12 +23,13 @@ jobs:
         uses: astral-sh/setup-uv@v4
         with:
           enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Set up Python
         run: uv python install 3.12
 
       - name: Sync dependencies
-        run: uv sync --frozen 2>/dev/null || uv sync
+        run: uv sync --frozen --dev
 
       - name: Pytest
         env:

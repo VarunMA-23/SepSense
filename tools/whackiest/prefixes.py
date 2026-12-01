@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 PREFIXES: tuple[str, ...] = (
     "whack",
     "unbreak",
@@ -12,6 +14,16 @@ PREFIXES: tuple[str, ...] = (
     "scribble",
     "tune",
     "checkpoint",
+)
+
+# Conventional-commit aliases accepted in CI / commit-msg (map to wHACKiest intent in docs).
+ACCEPTED_PREFIXES: tuple[str, ...] = PREFIXES + (
+    "fix",
+    "feat",
+    "chore",
+    "docs",
+    "test",
+    "ci",
 )
 
 PREFIX_PURPOSE: dict[str, str] = {
@@ -26,6 +38,8 @@ PREFIX_PURPOSE: dict[str, str] = {
     "checkpoint": "Testing and validation",
 }
 
-COMMIT_PATTERN = (
-    r"^(" + "|".join(PREFIXES) + r"):\s+.{3,}"
-)
+COMMIT_PATTERN = r"^(" + "|".join(ACCEPTED_PREFIXES) + r"):\s+.{3,}"
+
+
+def commit_subject_regex() -> re.Pattern[str]:
+    return re.compile(COMMIT_PATTERN)

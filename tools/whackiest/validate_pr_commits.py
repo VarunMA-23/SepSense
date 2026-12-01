@@ -11,9 +11,9 @@ from pathlib import Path
 _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 
-from tools.whackiest.prefixes import PREFIXES
+from tools.whackiest.prefixes import PREFIXES, commit_subject_regex
 
-_MSG_RE = re.compile(r"^(" + "|".join(PREFIXES) + r"):\s+.{3,}")
+_MSG_RE = commit_subject_regex()
 _MERGE_RE = re.compile(r"^Merge ", re.I)
 _REVERT_RE = re.compile(r"^Revert ", re.I)
 
@@ -48,6 +48,8 @@ def main() -> int:
         print("wHACKiest: the following commits do not match '<prefix>: <description>':", file=sys.stderr)
         for s in bad:
             print(f"  - {s}", file=sys.stderr)
+        print("Example: scribble: testing actions", file=sys.stderr)
+        print("Prefixes:", ", ".join(PREFIXES), file=sys.stderr)
         return 1
 
     print(f"wHACKiest: {len(subjects)} commit(s) validated.")
