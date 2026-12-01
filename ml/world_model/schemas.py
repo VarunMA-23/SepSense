@@ -288,6 +288,10 @@ class WorldModelStatus(BaseModel):
     model_available: bool
     state_checkpoint_exists: bool
     observation_count: int
+    last_observation_at: Optional[datetime] = None
+    missing_fraction: Optional[float] = None
+    data_class: Optional[str] = None
     input_quality: Optional[InputQualityReport] = None
     last_simulation_id: Optional[str] = None
+    last_prediction_at: Optional[datetime] = None
     warnings: List[str] = []

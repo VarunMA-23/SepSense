@@ -1,0 +1,196 @@
+import { useMemo, useState } from 'react';
+import {
+  buildVitalSeries,
+  formatClinicalTime,
+  getLatestRisk,
+  latestLabByTest,
+  resolvePatientLocation,
+  VITAL_CHANNELS,
+} from '../../utils/clinicalMonitoring';
+import { VitalTrendChart } from './VitalTrendChart';
+import { LocationStrip } from './LocationStrip';
+import WorldModelPanel from '../WorldModel/WorldModelPanel';
+import '../WorldModel/WorldModelPanel.css';
+import '../WorldModel/TrajectoryChart.css';
+import '../WorldModel/WorldModelStyles.css';
+
+const WINDOW_OPTIONS = [
+  { label: '1h', minutes: 60 },
+  { label: '3h', minutes: 180 },
+  { label: '6h', minutes: 360 },
+  { label: '24h', minutes: 1440 },
+];
+
+export function PatientMonitorDetail({ patient, endTime, onClose }) {
+  const [chartWindow, setChartWindow] = useState(180);
+  const [detailTab, setDetailTab] = useState('monitoring');
+  const vitals = buildVitalSeries(patient.chartevents);
+  const risk = getLatestRisk(patient.sepsisAlerts);
+  const location = resolvePatientLocation(patient);
+  const labs = latestLabByTest(patient.labs);
+
+  const history = useMemo(() => {
+    const items = [];
+    patient.admissions?.forEach((e) => {
+      items.push({ time: e.event_time, type: 'Admission', detail: e.admission?.location });
+    });
+    patient.labs?.forEach((e) => {
+      items.push({
+        time: e.event_time,
+        type: 'Lab',
+        detail: `${e.lab?.test_name} ${e.lab?.value_numeric}`,
+      });
+    });
+    Object.values(patient.chartevents || {}).forEach((block) => {
+      block.values?.forEach((v) => {
+        items.push({
+          time: v.time,
+          type: 'Vitals',
+          detail: `${block.label} ${v.value_numeric}`,
+        });
+      });
+    });
+    patient.icuStays?.forEach((s) => {
+      items.push({ time: s.intime, type: 'ICU', detail: s.careunit });
+    });
+    patient.sepsisAlerts?.forEach((a) => {
+      items.push({
+        time: a.event_time,
+        type: 'Sepsis alert',
+        detail: `${(a.prediction?.sepsis_probability * 100).toFixed(1)}% ${a.prediction?.risk_level}`,
+      });
+    });
+    return items.sort((a, b) => new Date(b.time) - new Date(a.time));
+  }, [patient]);
+
+  if (!patient) return null;
+
+  return (
+    <div className="pmd-overlay" onClick={onClose} role="presentation">
+      <div
+        className="pmd-dialog"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-labelledby="pmd-title"
+      >
+        <header className="pmd-header">
+          <h2 id="pmd-title">Patient {patient.patient.subject_id} — monitoring detail</h2>
+          <button type="button" className="pmd-close" onClick={onClose} aria-label="Close">
+            ×
+          </button>
+        </header>
+
+        <div className="pmd-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            className={detailTab === 'monitoring' ? 'active' : ''}
+            onClick={() => setDetailTab('monitoring')}
+          >
+            Live monitoring
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={detailTab === 'world-model' ? 'active' : ''}
+            onClick={() => setDetailTab('world-model')}
+          >
+            World Model
+          </button>
+        </div>
+
+        {detailTab === 'world-model' ? (
+          <WorldModelPanel patient={patient} />
+        ) : (
+          <>
+        <LocationStrip location={location} />
+
+        {risk ? (
+          <div className="pmd-risk">
+            Latest model output:{' '}
+            <strong>{(risk.probability * 100).toFixed(1)}%</strong> ({risk.riskLevel})
+            {risk.sofa != null ? <span> · SOFA {risk.sofa}</span> : null}
+            <time> · {formatClinicalTime(risk.time)}</time>
+          </div>
+        ) : (
+          <p className="pmd-risk none">No sepsis alerts received for this patient.</p>
+        )}
+
+        <div className="pmd-window-picker">
+          <span>Trend window</span>
+          {WINDOW_OPTIONS.map((opt) => (
+            <button
+              key={opt.minutes}
+              type="button"
+              className={chartWindow === opt.minutes ? 'active' : ''}
+              onClick={() => setChartWindow(opt.minutes)}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="pmd-charts">
+          {VITAL_CHANNELS.filter((ch) => vitals[ch.key]?.points?.length).map((ch) => (
+            <VitalTrendChart
+              key={ch.key}
+              title={ch.short}
+              unit={ch.unit}
+              points={vitals[ch.key].points}
+              windowMinutes={chartWindow}
+              endTime={endTime}
+              height={140}
+            />
+          ))}
+        </div>
+
+        <section className="pmd-labs">
+          <h3>Laboratory history</h3>
+          {labs.length === 0 ? (
+            <p className="empty-hint">No labs received.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Test</th>
+                  <th>Value</th>
+                  <th>Flag</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...patient.labs]
+                  .sort((a, b) => new Date(b.event_time) - new Date(a.event_time))
+                  .map((lab) => (
+                    <tr key={lab.lab?.labevent_id || `${lab.event_time}-${lab.lab?.test_name}`}>
+                      <td>{formatClinicalTime(lab.event_time)}</td>
+                      <td>{lab.lab?.test_name}</td>
+                      <td>
+                        {lab.lab?.value_numeric} {lab.lab?.unit}
+                      </td>
+                      <td>{lab.lab?.flag || '—'}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+
+        <section className="pmd-history">
+          <h3>Chronological events</h3>
+          <ol>
+            {history.map((item, idx) => (
+              <li key={`${item.time}-${item.type}-${idx}`}>
+                <time>{formatClinicalTime(item.time)}</time>
+                <strong>{item.type}</strong>
+                <span>{item.detail}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

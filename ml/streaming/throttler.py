@@ -57,8 +57,12 @@ class PredictionThrottler:
             self.last_prediction_tick[hadm_id] = current_tick
             return True
 
-        # Critical events override throttle
+        # Critical events may override throttle, but only once per simulation tick.
+        # Multiple abnormal labs in the same tick share event_time; without this,
+        # each lab would trigger a separate identical inference/alert.
         if is_critical_event:
+            if last_tick is not None and last_tick == current_tick:
+                return False
             self.last_prediction_tick[hadm_id] = current_tick
             return True
 

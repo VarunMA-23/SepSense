@@ -4,8 +4,8 @@ Pydantic models for hospital admission and lab events
 Models match the JSON schema produced by stream_admissions_coordinated.py and stream_labs.py
 """
 
-from typing import Optional, List
-from pydantic import BaseModel, computed_field
+from typing import Dict, Literal, Optional, List
+from pydantic import BaseModel, computed_field, Field
 
 
 # Reference models (for lab events - minimal data)
@@ -47,6 +47,28 @@ class Discharge(BaseModel):
     location: Optional[str] = None
 
 
+DataClassType = Literal["SYNTHETIC", "REPLAY", "LIVE", "EXTERNAL"]
+
+
+class EventProvenance(BaseModel):
+    """Identifies the adapter that produced an event."""
+
+    plugin_id: str
+    plugin_version: str = "1.0.0"
+    data_class: DataClassType
+    simulation_time: Optional[str] = None
+    published_at: Optional[str] = None
+
+
+class SyntheticClinicalContext(BaseModel):
+    """Optional context on synthetic events for ML without SQLite lookups."""
+
+    comorbidities: Dict[str, bool] = Field(default_factory=dict)
+    age: Optional[int] = None
+    gender: Optional[str] = None
+    admission_location: Optional[str] = None
+
+
 class AdmissionEvent(BaseModel):
     """
     Complete admission event from Kafka
@@ -60,6 +82,8 @@ class AdmissionEvent(BaseModel):
     patient: Patient
     admission: Admission
     discharge: Discharge
+    provenance: Optional[EventProvenance] = None
+    clinical_context: Optional[SyntheticClinicalContext] = None
 
     @computed_field
     @property
@@ -133,6 +157,8 @@ class LabEvent(BaseModel):
     patient: PatientReference  # Only subject_id
     admission: AdmissionReference  # Only hadm_id
     lab: LabTest
+    provenance: Optional[EventProvenance] = None
+    clinical_context: Optional[SyntheticClinicalContext] = None
 
     @computed_field
     @property
@@ -168,6 +194,8 @@ class ICUAdmissionEvent(BaseModel):
     patient: PatientReference
     admission: AdmissionReference
     icu_stay: ICUStay
+    provenance: Optional[EventProvenance] = None
+    clinical_context: Optional[SyntheticClinicalContext] = None
 
 
 class CharteventData(BaseModel):
@@ -195,6 +223,8 @@ class CharteventEvent(BaseModel):
     admission: Optional[AdmissionReference] = None  # Added to match producer output
     icu_stay: ICUStay
     chartevent: CharteventData
+    provenance: Optional[EventProvenance] = None
+    clinical_context: Optional[SyntheticClinicalContext] = None
 
 
 class SepsisPrediction(BaseModel):
@@ -218,6 +248,7 @@ class SepsisAlert(BaseModel):
     patient: PatientReference
     admission: AdmissionReference
     prediction: SepsisPrediction
+    provenance: Optional[EventProvenance] = None
 
     @computed_field
     @property

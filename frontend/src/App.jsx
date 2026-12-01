@@ -4,19 +4,19 @@ import { Header } from './components/Header';
 import { SimulationControl } from './components/SimulationControl';
 import { StatsGrid } from './components/StatsGrid';
 import { RiskGauge } from './components/RiskGauge';
-import { TimelineLegend } from './components/TimelineLegend';
-import TimelineContainer from './components/Timeline/TimelineContainer';
 import ErrorBoundary from './components/ErrorBoundary';
+import { LiveMonitoringDashboard } from './components/LiveMonitoring/LiveMonitoringDashboard';
 import { ClockProvider } from './contexts/ClockProvider';
 import { getApiUrl } from './config/api';
 import { demoMode } from './data/demoData';
+import { DataSources } from './components/DataSources/DataSources';
 import './App.css';
 
 const STREAMS = ['admissions', 'labs', 'icu', 'vitals', 'sepsisAlerts'];
 
 function App() {
   const apiUrl = getApiUrl();
-  const { patients, connectionStatus, clearPatients } = useMultiStreamSSE(
+  const { patients, connectionStatus, clinicalEventFeed, clearPatients } = useMultiStreamSSE(
     `${apiUrl}/stream/admissions`,
     `${apiUrl}/stream/labs`,
     `${apiUrl}/stream/icu-admissions`,
@@ -79,13 +79,13 @@ function App() {
                 patient timeline with real-time risk signals.
               </p>
               <div className="hero-actions">
-                <a className="pill-button primary" href="#timeline">View live timeline</a>
+                <a className="pill-button primary" href="#timeline">Open live monitoring</a>
                 <a className="pill-button secondary" href="#controls">Configure simulation</a>
               </div>
               <div className="hero-meta">
                 <span className="status-dot connected" aria-hidden="true" />
                 XGBoost · 23 clinical features · SSE updates
-                {demoMode && <span className="demo-pill">Demo data</span>}
+                {demoMode && <span className="demo-pill">Static preview (not live)</span>}
               </div>
             </div>
 
@@ -120,23 +120,29 @@ function App() {
             <StatsGrid stats={stats} />
           </section>
 
-          <section className="section timeline-section" id="timeline">
+          <section className="section timeline-section monitoring-section" id="timeline">
             <div className="section-heading">
               <div>
-                <span className="micro-label">Patient timeline</span>
-                <h2>Follow every patient, hour by hour</h2>
+                <span className="micro-label">Live clinical monitoring</span>
+                <h2>Real-time vitals, labs and model risk</h2>
               </div>
-              <p>Click a row to open labs, vitals, risk history and recommendations.</p>
+              <p>
+                Streaming from the existing SSE pipeline. Click a patient panel for full trends and history.
+              </p>
             </div>
 
-            <div className="dashboard-layout">
+            <div className="dashboard-layout monitoring-dashboard-layout">
               <div className="dashboard-primary">
                 <ErrorBoundary>
-                  <TimelineContainer patients={patients} />
+                  <LiveMonitoringDashboard
+                    patients={patients}
+                    connectionStatus={connectionStatus}
+                    clinicalEventFeed={clinicalEventFeed}
+                  />
                 </ErrorBoundary>
-                <TimelineLegend />
               </div>
-              <aside className="dashboard-sidebar">
+              <aside className="dashboard-sidebar" id="controls">
+                <DataSources />
                 <SimulationControl onClearData={clearPatients} />
               </aside>
             </div>

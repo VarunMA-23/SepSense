@@ -107,6 +107,7 @@ class WorldModelService:
         static_features: Optional[StaticFeatures] = None,
         vasopressor_level: int = 0,
         iv_fluid_level:    int = 0,
+        data_class:        Optional[str] = None,
     ) -> List[str]:
         """
         Accept one new clinical observation for a patient.
@@ -146,6 +147,17 @@ class WorldModelService:
         action_vec = self._adapter.encode_action(vasopressor_level, iv_fluid_level)
 
         # Push to history
+        if state.history and state.history[-1].timestamp == observation.timestamp:
+            logger.debug(
+                "Skipping duplicate World Model observation for %s at %s",
+                patient_id,
+                observation.timestamp,
+            )
+            return stat_warnings + obs_warnings
+
+        if data_class:
+            state.stream_data_class = data_class
+
         state.push(
             timestamp=observation.timestamp,
             obs_vec=obs_vec,
@@ -185,13 +197,19 @@ class WorldModelService:
             if quality.warnings:
                 warnings.extend(quality.warnings)
 
+        last_obs = state.history[-1].timestamp if state and state.history else None
+
         return WorldModelStatus(
             patient_id=patient_id,
             model_available=True,
             state_checkpoint_exists=state is not None,
             observation_count=obs_count,
+            last_observation_at=last_obs,
+            missing_fraction=quality.missing_fraction if quality else None,
+            data_class=state.stream_data_class if state else None,
             input_quality=quality,
             last_simulation_id=state.last_simulation_id if state else None,
+            last_prediction_at=state.last_prediction_at if state else None,
             warnings=warnings,
         )
 
@@ -231,6 +249,7 @@ class WorldModelService:
                 deterministic=True,
             ),
         )
+        state.last_prediction_at = datetime.utcnow()
 
         return result
 
@@ -275,6 +294,7 @@ class WorldModelService:
 
         # Cache the result
         self._cache_simulation(result)
+        state.last_prediction_at = datetime.utcnow()
 
         return result
 

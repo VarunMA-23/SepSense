@@ -32,6 +32,17 @@ from backend.api.models import (
     AdmissionReference,
 )
 
+from adapters.schema import is_synthetic
+
+SYNTHETIC_HADM_MIN = 99_000_000
+
+
+def _is_synthetic_hadm(hadm_id: str) -> bool:
+    try:
+        return int(hadm_id) >= SYNTHETIC_HADM_MIN
+    except (TypeError, ValueError):
+        return False
+
 logger = logging.getLogger(__name__)
 
 
@@ -93,6 +104,7 @@ class MLPredictionModule:
         self.comorbidity_service = ComorbidityService(db_path)
         self.sofa_calculator = SOFACalculator()
         self.throttler = PredictionThrottler(tick_interval=tick_interval)
+        self._last_published_alert: Dict[str, str] = {}  # hadm_id -> last event_time published
         self.tick_duration_minutes = tick_duration_minutes
         self.db_path = db_path
 
@@ -134,8 +146,12 @@ class MLPredictionModule:
                 subject_id=event.patient.subject_id,
             )
 
-            # Load comorbidities
-            comorbidities = self.comorbidity_service.get_comorbidities(hadm_id)
+            # Load comorbidities (synthetic events carry context; skip SQLite)
+            if is_synthetic(event_data) or _is_synthetic_hadm(hadm_id):
+                ctx = event_data.get("clinical_context") or {}
+                comorbidities = ctx.get("comorbidities") or {}
+            else:
+                comorbidities = self.comorbidity_service.get_comorbidities(hadm_id)
             self.state_manager.update_comorbidities(hadm_id, comorbidities)
 
             # Set admission time
@@ -168,7 +184,19 @@ class MLPredictionModule:
 
             # Lazy init if state doesn't exist (out-of-order events)
             if hadm_id not in self.state_manager.states:
-                await self._lazy_init_patient_state(hadm_id, event.patient.subject_id)
+                if is_synthetic(event_data) or _is_synthetic_hadm(hadm_id):
+                    ctx = event_data.get("clinical_context") or {}
+                    self.state_manager.update_demographics(
+                        hadm_id=hadm_id,
+                        age=ctx.get("age"),
+                        admission_location=ctx.get("admission_location") or "UNKNOWN",
+                        subject_id=event.patient.subject_id,
+                    )
+                    self.state_manager.update_comorbidities(
+                        hadm_id, ctx.get("comorbidities") or {}
+                    )
+                else:
+                    await self._lazy_init_patient_state(hadm_id, event.patient.subject_id)
 
             # Update state
             label = event.chartevent.label.lower()
@@ -182,6 +210,7 @@ class MLPredictionModule:
                 "heart rate": "heart_rate",
                 "respiratory rate": "resp_rate",
                 "o2 saturation": "spo2",
+                "o2 saturation pulseoxymetry": "spo2",
                 "temperature fahrenheit": "temperature",
                 "non invasive blood pressure systolic": "sbp",
                 "non invasive blood pressure diastolic": "dbp",
@@ -220,7 +249,19 @@ class MLPredictionModule:
 
             # Lazy init if needed
             if hadm_id not in self.state_manager.states:
-                await self._lazy_init_patient_state(hadm_id, event.patient.subject_id)
+                if is_synthetic(event_data) or _is_synthetic_hadm(hadm_id):
+                    ctx = event_data.get("clinical_context") or {}
+                    self.state_manager.update_demographics(
+                        hadm_id=hadm_id,
+                        age=ctx.get("age"),
+                        admission_location=ctx.get("admission_location") or "UNKNOWN",
+                        subject_id=event.patient.subject_id,
+                    )
+                    self.state_manager.update_comorbidities(
+                        hadm_id, ctx.get("comorbidities") or {}
+                    )
+                else:
+                    await self._lazy_init_patient_state(hadm_id, event.patient.subject_id)
 
             # Update state
             test_name = event.lab.test_name.lower()
@@ -242,10 +283,10 @@ class MLPredictionModule:
             if feature_name:
                 self.state_manager.update_labs(hadm_id, feature_name, value)
 
-                # Check if abnormal (critical event)
-                is_critical = event.is_abnormal if hasattr(event, "is_abnormal") else False
+            # Abnormal labs (e.g. lactate) must still trigger inference even when unmapped.
+            is_critical = event.is_abnormal if hasattr(event, "is_abnormal") else False
 
-                # Trigger prediction (with tick-based throttling, override if abnormal)
+            if feature_name or is_critical:
                 if self.throttler.should_predict(
                     hadm_id,
                     event_time=event_data.get("event_time"),
@@ -368,8 +409,18 @@ class MLPredictionModule:
             else:
                 risk_level = "LOW"
 
-            # Publish alert if above threshold
+            # Publish alert if above threshold (one alert per hadm_id per simulation time)
             if probability >= self.alert_threshold:
+                last_pub = self._last_published_alert.get(hadm_id)
+                if last_pub == event_time:
+                    logger.debug(
+                        "Skipping duplicate sepsis alert for %s at %s",
+                        hadm_id,
+                        event_time,
+                    )
+                    return
+                self._last_published_alert[hadm_id] = event_time
+
                 alert = SepsisAlert(
                     event_type="SEPSIS_ALERT",
                     event_time=event_time,  # Use simulation time, not real time

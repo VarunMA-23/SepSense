@@ -1,0 +1,7 @@
+{
+  "bootstrap_servers": "127.0.0.1:9092",
+  "sasl_username": "",
+  "sasl_password": "",
+  "sasl_mechanism": "PLAIN",
+  "security_protocol": "PLAINTEXT"
+}

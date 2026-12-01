@@ -29,18 +29,31 @@ class UnifiedConsumer:
     def __init__(self, settings: Settings):
         self.settings = settings
 
-        # Kafka consumer configuration
-        self.consumer_config = {
-            'bootstrap.servers': settings.kafka_bootstrap_servers,
-            'security.protocol': settings.kafka_security_protocol,
-            'sasl.mechanism': settings.kafka_sasl_mechanism,
-            'sasl.username': settings.kafka_sasl_username,
-            'sasl.password': settings.kafka_sasl_password,
-            'group.id': 'sepsense-unified-consumer-v1',
-            'auto.offset.reset': 'earliest',
-            'enable.auto.commit': True,
-            'log_level': 4, # Suppress librdkafka logs
-        }
+        kafka_config_dict = self._load_kafka_config_dict()
+
+        # Kafka consumer configuration (PLAINTEXT-safe via adapters.kafka_config)
+        try:
+            from adapters.kafka_config import build_consumer_conf, load_kafka_settings
+
+            kafka_settings = load_kafka_settings()
+            self.consumer_config = build_consumer_conf(
+                kafka_settings, "sepsense-unified-consumer-v1"
+            )
+            kafka_config_dict = kafka_settings
+        except FileNotFoundError:
+            self.consumer_config = {
+                "bootstrap.servers": settings.kafka_bootstrap_servers,
+                "security.protocol": settings.kafka_security_protocol,
+                "sasl.mechanism": settings.kafka_sasl_mechanism,
+                "sasl.username": settings.kafka_sasl_username,
+                "sasl.password": settings.kafka_sasl_password,
+                "group.id": "sepsense-unified-consumer-v1",
+                "auto.offset.reset": "earliest",
+                "enable.auto.commit": True,
+                "log_level": 4,
+            }
+
+        self._kafka_settings = kafka_config_dict
 
         # All topics we consume from (including sepsis-alerts from ML module)
         self.topics = [
@@ -74,25 +87,44 @@ class UnifiedConsumer:
         # Initialize ML prediction module (optional - won't break if it fails)
         self.ml_module = None
         try:
-            kafka_config = {
-                'bootstrap.servers': settings.kafka_bootstrap_servers,
-                'security.protocol': settings.kafka_security_protocol,
-                'sasl.mechanism': settings.kafka_sasl_mechanism,
-                'sasl.username': settings.kafka_sasl_username,
-                'sasl.password': settings.kafka_sasl_password,
-                'log_level': 0
-            }
+            from adapters.kafka_config import build_producer_conf, clean_bootstrap_servers
+
+            if isinstance(self._kafka_settings, dict) and self._kafka_settings.get("bootstrap_servers"):
+                producer_conf = build_producer_conf(
+                    self._kafka_settings, client_id="ml-prediction-producer"
+                )
+                kafka_config = {
+                    "bootstrap.servers": producer_conf["bootstrap.servers"],
+                    "security.protocol": producer_conf["security.protocol"],
+                    "log_level": 0,
+                }
+                for key in ("sasl.mechanism", "sasl.username", "sasl.password"):
+                    if key in producer_conf:
+                        kafka_config[key] = producer_conf[key]
+            else:
+                kafka_config = {
+                    "bootstrap.servers": clean_bootstrap_servers(
+                        settings.kafka_bootstrap_servers
+                    ),
+                    "security.protocol": settings.kafka_security_protocol,
+                    "sasl.mechanism": settings.kafka_sasl_mechanism,
+                    "sasl.username": settings.kafka_sasl_username,
+                    "sasl.password": settings.kafka_sasl_password,
+                    "log_level": 0,
+                }
             self.ml_module = MLPredictionModule(
                 kafka_config=kafka_config,
                 model_dir="ml/models/local",
                 db_path="_data/mimic_demo.db",
                 tick_interval=3,  # Predict every 3 ticks
-                tick_duration_minutes=60  # Default tick duration
+                tick_duration_minutes=15,  # Match synthetic/MIMIC producer tick_minutes
             )
             logger.info("✅ UnifiedConsumer initialized with ML prediction module")
         except Exception as e:
             logger.warning(f"⚠️  ML module initialization failed: {e}. Continuing without ML predictions.")
             logger.info("UnifiedConsumer initialized WITHOUT ML prediction module")
+
+        self.world_model_bridge = None
 
         # Initialize RAG module (optional - won't break if it fails)
         self.rag_module = None
@@ -113,6 +145,10 @@ class UnifiedConsumer:
                 logger.warning(f"⚠️  RAG module initialization failed: {e}. Continuing without RAG recommendations.")
         else:
             logger.info("RAG module disabled (check rag_enabled, gemini_api_key, mongodb_connection_string in config)")
+
+    @staticmethod
+    def _load_kafka_config_dict():
+        return {}
 
     async def start(self):
         """Start the Kafka consumer"""
@@ -199,6 +235,11 @@ class UnifiedConsumer:
         # Trigger ML module
         if self.ml_module:
             await self.ml_module.on_admission(event_data)
+        if self.world_model_bridge:
+            try:
+                self.world_model_bridge.on_admission(event_data)
+            except Exception as wm_exc:
+                logger.debug("World Model bridge admission error: %s", wm_exc)
 
     async def _handle_lab(self, event_data: dict):
         """Handle lab event"""
@@ -215,6 +256,11 @@ class UnifiedConsumer:
         # Trigger ML module
         if self.ml_module:
             await self.ml_module.on_lab(event_data)
+        if self.world_model_bridge:
+            try:
+                self.world_model_bridge.on_lab(event_data)
+            except Exception as wm_exc:
+                logger.debug("World Model bridge lab error: %s", wm_exc)
 
     async def _handle_icu(self, event_data: dict):
         """Handle ICU admission event"""
@@ -241,10 +287,25 @@ class UnifiedConsumer:
         # Trigger ML module
         if self.ml_module:
             await self.ml_module.on_vitals(event_data)
+        if self.world_model_bridge:
+            try:
+                self.world_model_bridge.on_vitals(event_data)
+            except Exception as wm_exc:
+                logger.debug("World Model bridge vitals error: %s", wm_exc)
+
+    def attach_world_model_bridge(self, bridge) -> None:
+        """Attach live-event bridge (isolated from Kafka/SSE on failure)."""
+        self.world_model_bridge = bridge
 
     async def _handle_sepsis_alert(self, event_data: dict):
         """Handle sepsis alert event from ML module"""
         alert = SepsisAlert(**event_data)
+        for existing in self.recent_sepsis_alerts:
+            if (
+                existing.patient.subject_id == alert.patient.subject_id
+                and existing.event_time == alert.event_time
+            ):
+                return
         self.recent_sepsis_alerts.append(alert)
 
         if alert.is_critical:
