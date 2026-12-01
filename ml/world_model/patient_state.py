@@ -11,9 +11,12 @@ import logging
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Deque, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Deque, List, Optional, Tuple
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from .schemas import ClinicalObservation
 
 from .config import (
     ACT_DIM,
@@ -38,6 +41,7 @@ class ObservationRecord:
     obs_vec:    np.ndarray   # shape (DYN_DIM,)
     mask_vec:   np.ndarray   # shape (MASK_DIM,)
     action_vec: np.ndarray   # shape (ACT_DIM,)  — action taken at this step
+    raw_obs:    Optional[Any] = None  # original ClinicalObservation (for re-simulation)
 
 
 @dataclass
@@ -70,6 +74,7 @@ class WorldModelPatientState:
         obs_vec:    np.ndarray,
         mask_vec:   np.ndarray,
         action_vec: Optional[np.ndarray] = None,
+        raw_obs:    Optional[Any] = None,
     ) -> None:
         """Add a new observation to the history."""
         if action_vec is None:
@@ -79,6 +84,7 @@ class WorldModelPatientState:
             obs_vec=obs_vec.astype(np.float32),
             mask_vec=mask_vec.astype(np.float32),
             action_vec=action_vec.astype(np.float32),
+            raw_obs=raw_obs,
         )
         self.history.append(record)
         self.last_updated = datetime.utcnow()

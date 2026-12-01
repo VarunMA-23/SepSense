@@ -3,14 +3,18 @@ Bridges live adapter/Kafka events into WorldModelService.push_observation().
 
 One aggregated ClinicalObservation is pushed per (patient_id, event_time)
 after vitals and labs for that tick are merged.
+
+After each flush, if a broadcast_callback is registered, the bridge triggers
+an async background simulation and streams the result to SSE subscribers.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Callable, Coroutine, Dict, Optional, Set, Tuple
 
 from ml.world_model.schemas import ClinicalObservation, StaticFeatures
 from ml.world_model.service import WorldModelService
@@ -53,6 +57,8 @@ LAB_BY_TEST = {
     "platelet count": "platelets",
     "platelets": "platelets",
     "pco2": "paco2",
+    "lactate": "lactate",
+    "lactic acid": "lactate",
 }
 
 
@@ -78,10 +84,22 @@ class _ObservationBucket:
 
 
 class StreamingWorldModelBridge:
-    """Accumulates streaming events and pushes one observation per simulation step."""
+    """
+    Accumulates streaming events and pushes one observation per simulation step.
 
-    def __init__(self, service: Optional[WorldModelService] = None):
+    Optional broadcast_callback: an async callable that accepts a dict and
+    broadcasts it to world-model SSE subscribers.  When set, the bridge fires
+    a background baseline simulation after every observation flush and streams
+    the result.
+    """
+
+    def __init__(
+        self,
+        service: Optional[WorldModelService] = None,
+        broadcast_callback: Optional[Callable[[dict], Coroutine]] = None,
+    ):
         self.service = service
+        self._broadcast_callback = broadcast_callback
         self._static: Dict[str, StaticFeatures] = {}
         self._provenance: Dict[str, Dict[str, Any]] = {}
         self._buckets: Dict[Tuple[str, str], _ObservationBucket] = {}
@@ -89,6 +107,12 @@ class StreamingWorldModelBridge:
 
     def set_service(self, service: WorldModelService) -> None:
         self.service = service
+
+    def set_broadcast_callback(
+        self, callback: Callable[[dict], Coroutine]
+    ) -> None:
+        """Register (or replace) the async SSE broadcast callback."""
+        self._broadcast_callback = callback
 
     def on_admission(self, event_data: dict) -> None:
         if not self.service or not self.service.is_available:
@@ -217,9 +241,94 @@ class StreamingWorldModelBridge:
                 data_class=bucket.provenance.get("data_class"),
             )
             self._pushed.add(key)
+
+            # Fire-and-forget background simulation if a broadcast callback is set
+            if self._broadcast_callback is not None:
+                self._schedule_background_simulation(
+                    patient_id, obs, static, dict(bucket.provenance)
+                )
+
         except Exception as exc:
             logger.warning(
                 "World Model push_observation failed for %s: %s", patient_id, exc
+            )
+
+    def _schedule_background_simulation(
+        self,
+        patient_id: str,
+        latest_obs: ClinicalObservation,
+        static: Optional[StaticFeatures],
+        provenance: Dict[str, Any],
+    ) -> None:
+        """Schedule a background simulation on the running event loop."""
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            return
+        if not loop.is_running():
+            return
+        loop.create_task(
+            self._run_and_broadcast(patient_id, static, provenance)
+        )
+
+    async def _run_and_broadcast(
+        self,
+        patient_id: str,
+        static: Optional[StaticFeatures],
+        provenance: Dict[str, Any],
+    ) -> None:
+        """
+        Run a baseline simulation from current patient state and push to SSE.
+
+        Uses the service's internal state store so we do not need to
+        re-serialize every historical observation.
+        """
+        from ml.world_model.schemas import InterventionScenario, SimulationRequest
+
+        try:
+            # Need at least one observation in state before simulating
+            state = self.service._state_store.get(patient_id)
+            if state is None or state.observation_count == 0:
+                return
+
+            # Build observation history from stored ClinicalObservation objects
+            # (service.push_observation caches the raw obs on PatientStateEntry)
+            obs_history = []
+            for entry in state.history:
+                raw_obs = getattr(entry, "raw_obs", None)
+                if raw_obs is not None:
+                    obs_history.append(raw_obs)
+
+            if not obs_history:
+                # State store entries don't expose raw obs — skip gracefully.
+                # The frontend can still trigger manual simulations.
+                return
+
+            request = SimulationRequest(
+                patient_id=patient_id,
+                static_features=static or StaticFeatures(),
+                observation_history=obs_history,
+                scenarios=[
+                    InterventionScenario(
+                        name="baseline", vasopressor_level=0, iv_fluid_level=0
+                    ),
+                ],
+                horizon_steps=6,
+            )
+            result = await self.service.run_simulation(request)
+
+            payload = {
+                "type": "world_model_update",
+                "patient_id": patient_id,
+                "simulation_id": result.simulation_id,
+                "data_class": provenance.get("data_class"),
+                "simulation": result.model_dump(mode="json"),
+            }
+            await self._broadcast_callback(payload)
+
+        except Exception as exc:
+            logger.debug(
+                "World Model background simulation skipped for %s: %s", patient_id, exc
             )
 
     @staticmethod

@@ -83,6 +83,7 @@ class UnifiedConsumer:
         self.vitals_sse_queues: Set[asyncio.Queue] = set()
         self.sepsis_sse_queues: Set[asyncio.Queue] = set()
         self.recommendation_sse_queues: Set[asyncio.Queue] = set()
+        self.world_model_sse_queues: Set[asyncio.Queue] = set()
 
         # Initialize ML prediction module (optional - won't break if it fails)
         self.ml_module = None
@@ -406,6 +407,20 @@ class UnifiedConsumer:
         self.recommendation_sse_queues.discard(queue)
         logger.info(f"SSE client unsubscribed from recommendations. Total: {len(self.recommendation_sse_queues)}")
 
+    def subscribe_world_model(self) -> asyncio.Queue:
+        queue = asyncio.Queue(maxsize=50)
+        self.world_model_sse_queues.add(queue)
+        logger.info(f"SSE client subscribed to world model. Total: {len(self.world_model_sse_queues)}")
+        return queue
+
+    def unsubscribe_world_model(self, queue: asyncio.Queue):
+        self.world_model_sse_queues.discard(queue)
+        logger.info(f"SSE client unsubscribed from world model. Total: {len(self.world_model_sse_queues)}")
+
+    async def broadcast_world_model_update(self, event_dict: dict):
+        """Broadcast a world model prediction update to SSE clients."""
+        await self._broadcast(event_dict, self.world_model_sse_queues)
+
     # Getter methods for recent data
     def get_recent_admissions(self) -> List[dict]:
         return [a.model_dump() for a in reversed(self.recent_admissions)]
@@ -448,5 +463,6 @@ class UnifiedConsumer:
         self.vitals_sse_queues.clear()
         self.sepsis_sse_queues.clear()
         self.recommendation_sse_queues.clear()
+        self.world_model_sse_queues.clear()
 
         logger.info("Unified Kafka consumer stopped")

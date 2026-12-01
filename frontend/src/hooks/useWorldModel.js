@@ -5,10 +5,11 @@
  *  - World Model status polling for a patient
  *  - Triggering counterfactual simulations
  *  - Storing and exposing simulation results
+ *  - Live SSE updates from the streaming pipeline
  *  - Loading / error states
  */
 
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { getApiUrl } from '../config/api';
 
 const API = getApiUrl();
@@ -18,7 +19,40 @@ export const useWorldModel = (patientId) => {
   const [simulation, setSimulation]   = useState(null);
   const [loading, setLoading]         = useState(false);
   const [error, setError]             = useState(null);
+  const [liveUpdate, setLiveUpdate]   = useState(null); // last SSE push
   const abortRef = useRef(null);
+  const esRef    = useRef(null);
+
+  // -------------------------------------------------------------------------
+  // Live SSE subscription — receives background simulation results
+  // -------------------------------------------------------------------------
+  useEffect(() => {
+    if (!patientId) return;
+
+    const es = new EventSource(`${API}/stream/world-model`);
+    esRef.current = es;
+
+    es.addEventListener('world-model-update', (e) => {
+      try {
+        const payload = JSON.parse(e.data);
+        // Only update state for the currently viewed patient
+        if (payload.patient_id === String(patientId)) {
+          setLiveUpdate(payload);
+          // If the user has not yet run a manual simulation, show the live one
+          setSimulation((prev) => prev ?? payload.simulation);
+        }
+      } catch (_) { /* ignore parse errors */ }
+    });
+
+    es.onerror = () => {
+      // EventSource reconnects automatically — no action needed
+    };
+
+    return () => {
+      es.close();
+      esRef.current = null;
+    };
+  }, [patientId]);
 
   // -------------------------------------------------------------------------
   // Fetch model status for this patient
@@ -134,6 +168,7 @@ export const useWorldModel = (patientId) => {
   return {
     status,
     simulation,
+    liveUpdate,
     loading,
     error,
     fetchStatus,

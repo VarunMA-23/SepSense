@@ -60,6 +60,7 @@ class ClinicalObservation(BaseModel):
     bilirubin:   Optional[float] = None   # mg/dL
     creatinine:  Optional[float] = None   # mg/dL
     platelets:   Optional[float] = None   # K/μL
+    lactate:     Optional[float] = None   # mmol/L
 
 
 class StaticFeatures(BaseModel):

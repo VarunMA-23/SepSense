@@ -126,6 +126,7 @@ SEPSENSE_TO_WM_LABS = {
     "bilirubin":  "bilirubin_total",
     "creatinine": "creatinine",
     "platelets":  "platelet",       # K/μL
+    "lactate":    "lactate",        # mmol/L
 }
 
 # ---------------------------------------------------------------------------

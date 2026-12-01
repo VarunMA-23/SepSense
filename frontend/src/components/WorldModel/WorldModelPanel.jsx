@@ -67,7 +67,7 @@ function buildObservationHistory(patient) {
   // Process labs
   const LAB_MAP = {
     'creatinine':     'creatinine',
-    'lactate':        null,  // lactate not in SepSense schema yet — skip
+    'lactate':        'lactate',
     'platelet count': 'platelets',
     'platelets':      'platelets',
     'bilirubin, total': 'bilirubin',
@@ -105,7 +105,7 @@ export default function WorldModelPanel({ patient, onClose }) {
   const patientId = patient?.patient?.subject_id;
 
   const {
-    status, simulation, loading, error,
+    status, simulation, liveUpdate, loading, error,
     fetchStatus, runSimulation,
   } = useWorldModel(patientId);
 
@@ -203,6 +203,13 @@ export default function WorldModelPanel({ patient, onClose }) {
               </span>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Live update indicator */}
+      {liveUpdate && (
+        <div className="wm-live-badge" title={`Last live update: ${liveUpdate.simulation_id}`}>
+          ● Live
         </div>
       )}
 

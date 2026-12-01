@@ -91,6 +91,9 @@ async def lifespan(app: FastAPI):
             await world_model_service.initialize()
             wm_set_service(world_model_service)
             world_model_bridge.set_service(world_model_service)
+            world_model_bridge.set_broadcast_callback(
+                unified_consumer.broadcast_world_model_update
+            )
             unified_consumer.attach_world_model_bridge(world_model_bridge)
             if world_model_service.is_available:
                 logger.info("✅ World Model service loaded and attached to live pipeline")
@@ -157,6 +160,7 @@ async def root():
             "stream_vitals": "/stream/vitals",
             "stream_sepsis_alerts": "/stream/sepsis-alerts",
             "stream_clinical_recommendations": "/stream/clinical-recommendations",
+            "stream_world_model": "/stream/world-model",
             "clock_status": "/clock/status",
             "clock_current": "/clock/current",
             "clock_tick": "/clock/tick",
@@ -180,6 +184,13 @@ async def root():
 @app.get("/health")
 async def health_check():
     """Health check endpoint"""
+    wm_stats = {}
+    if world_model_service:
+        wm_stats = {
+            "available": world_model_service.is_available,
+            "patients_tracked": len(world_model_service._state_store.all_patient_ids()),
+            "simulations_cached": len(world_model_service._sim_cache),
+        }
     return {
         "status": "healthy",
         "consumer_running": unified_consumer.running if unified_consumer else False,
@@ -189,6 +200,7 @@ async def health_check():
         "vitals_sse_clients": len(unified_consumer.vitals_sse_queues) if unified_consumer else 0,
         "sepsis_sse_clients": len(unified_consumer.sepsis_sse_queues) if unified_consumer else 0,
         "recommendation_sse_clients": len(unified_consumer.recommendation_sse_queues) if unified_consumer else 0,
+        "world_model_sse_clients": len(unified_consumer.world_model_sse_queues) if unified_consumer else 0,
         "recent_admissions": len(unified_consumer.recent_admissions) if unified_consumer else 0,
         "recent_labs": len(unified_consumer.recent_labs) if unified_consumer else 0,
         "recent_icu_admissions": len(unified_consumer.recent_icu_admissions) if unified_consumer else 0,
@@ -197,6 +209,7 @@ async def health_check():
         "recent_recommendations": len(unified_consumer.recent_recommendations) if unified_consumer else 0,
         "ml_module_stats": unified_consumer.ml_module.get_stats() if (unified_consumer and unified_consumer.ml_module) else {},
         "rag_module_enabled": unified_consumer.rag_module is not None if unified_consumer else False,
+        "world_model": wm_stats,
     }
 
 
@@ -442,6 +455,39 @@ async def stream_clinical_recommendations(request: Request):
             logger.info("Clinical recommendations SSE stream cancelled")
         finally:
             unified_consumer.unsubscribe_recommendations(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/stream/world-model")
+async def stream_world_model(request: Request):
+    """SSE endpoint for live World Model prediction updates"""
+    if not unified_consumer:
+        return {"error": "Consumer not available"}
+
+    queue = unified_consumer.subscribe_world_model()
+
+    async def event_generator():
+        try:
+            yield {
+                "event": "connected",
+                "data": json.dumps({"message": "Connected to world model stream"})
+            }
+
+            while True:
+                if await request.is_disconnected():
+                    break
+
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=30.0)
+                    yield {"event": "world-model-update", "data": json.dumps(event)}
+                except asyncio.TimeoutError:
+                    yield {"comment": "keepalive"}
+
+        except asyncio.CancelledError:
+            logger.info("World model SSE stream cancelled")
+        finally:
+            unified_consumer.unsubscribe_world_model(queue)
 
     return EventSourceResponse(event_generator())
 

@@ -1,0 +1,325 @@
+{
+  "meta": {
+    "dataset": "C:\\Users\\91888\\Desktop\\Sepsis\\Sepsense\\archive\\Dataset.csv",
+    "target": "sepsis onset within next 6 hours, pre-onset rows only",
+    "split": "patient-group train/validation/test 60/20/20",
+    "feature_count": 130,
+    "usable_rows": 1524294,
+    "train_rows": 914266,
+    "validation_rows": 305185,
+    "test_rows": 304843,
+    "train_positive_count": 8455,
+    "train_negative_count": 905811,
+    "scale_pos_weight": 107.13317563571852
+  },
+  "results": {
+    "baseline_original": {
+      "model": "baseline_original",
+      "status": "completed",
+      "best_iteration": 48,
+      "scale_pos_weight": 107.13317563571852,
+      "threshold_options": {
+        "0.02": {
+          "threshold": 0.08898305147886276,
+          "false_alert_days": 115,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.0073964497041420114,
+          "patient_sensitivity": 0.09780439121756487,
+          "row_precision": 0.0967741935483871,
+          "budget_met": true
+        },
+        "0.05": {
+          "threshold": 0.0606498196721077,
+          "false_alert_days": 624,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.04013377926421405,
+          "patient_sensitivity": 0.3532934131736527,
+          "row_precision": 0.07963496637848223,
+          "budget_met": true
+        },
+        "0.10": {
+          "threshold": 0.036023713648319244,
+          "false_alert_days": 1466,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.09428865448932339,
+          "patient_sensitivity": 0.5089820359281437,
+          "row_precision": 0.06372463515320659,
+          "budget_met": true
+        }
+      },
+      "selected_budget": 0.05,
+      "raw_validation_brier": 0.12773214280605316,
+      "calibrated_validation_brier": 0.008925318717956543,
+      "raw_validation_ece": 0.30132156787358544,
+      "calibrated_validation_ece": 7.036616050378516e-09,
+      "test": {
+        "threshold": 0.0606498196721077,
+        "roc_auc": 0.8112660795009433,
+        "average_precision": 0.05325954482388197,
+        "brier_score": 0.008879696018993855,
+        "accuracy": 0.9622428594391211,
+        "precision": 0.08433505056286968,
+        "recall": 0.31616595135908443,
+        "f1": 0.13315258322036452,
+        "specificity": 0.968223488397501,
+        "false_positive_rate": 0.03177651160249895,
+        "true_positive_rate": 0.31616595135908443,
+        "tn": 292449,
+        "fp": 9598,
+        "fn": 1912,
+        "tp": 884,
+        "support": 304843,
+        "positive_support": 2796,
+        "patient_level": {
+          "positive_patients": 501,
+          "negative_patients": 7481,
+          "patient_sensitivity": 0.3852295409181637,
+          "patient_false_alert_rate": 0.01711001203047721,
+          "alert_hours_per_positive_patient": 16.810379241516966,
+          "alert_hours_per_negative_patient": 0.2753642561154926,
+          "false_alert_day_rate": 0.03848867791391366
+        },
+        "lead_time": {
+          "detected_positive_patients": 172,
+          "median_lead_hours": 6.0,
+          "min_lead_hours": 1.0,
+          "max_lead_hours": 6.0
+        },
+        "ece": 9.050587631676758e-05,
+        "raw_brier": 0.12635642290115356
+      },
+      "elapsed_seconds": 7.925772190093994
+    },
+    "xgb_full": {
+      "model": "xgb_full",
+      "status": "completed",
+      "best_iteration": 13,
+      "scale_pos_weight": 107.13317563571852,
+      "threshold_options": {
+        "0.02": {
+          "threshold": 0.0782608687877655,
+          "false_alert_days": 223,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.014342680730640597,
+          "patient_sensitivity": 0.19161676646706588,
+          "row_precision": 0.09026548672566372,
+          "budget_met": true
+        },
+        "0.05": {
+          "threshold": 0.07758039236068726,
+          "false_alert_days": 481,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.030936454849498328,
+          "patient_sensitivity": 0.2994011976047904,
+          "row_precision": 0.08250825082508251,
+          "budget_met": true
+        },
+        "0.10": {
+          "threshold": 0.03352892026305199,
+          "false_alert_days": 1302,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.08374067404167738,
+          "patient_sensitivity": 0.4590818363273453,
+          "row_precision": 0.06471646642289164,
+          "budget_met": true
+        }
+      },
+      "selected_budget": 0.05,
+      "raw_validation_brier": 0.1787857860326767,
+      "calibrated_validation_brier": 0.008950169198215008,
+      "raw_validation_ece": 0.4042810953034309,
+      "calibrated_validation_ece": 1.468288165403906e-08,
+      "test": {
+        "threshold": 0.07758039236068726,
+        "roc_auc": 0.7995203317110645,
+        "average_precision": 0.04751278163391059,
+        "brier_score": 0.008862150833010674,
+        "accuracy": 0.970634064092008,
+        "precision": 0.08156606851549755,
+        "recall": 0.2145922746781116,
+        "f1": 0.1182033096926714,
+        "specificity": 0.9776326200889266,
+        "false_positive_rate": 0.022367379911073442,
+        "true_positive_rate": 0.2145922746781116,
+        "tn": 295291,
+        "fp": 6756,
+        "fn": 2196,
+        "tp": 600,
+        "support": 304843,
+        "positive_support": 2796,
+        "patient_level": {
+          "positive_patients": 501,
+          "negative_patients": 7481,
+          "patient_sensitivity": 0.3153692614770459,
+          "patient_false_alert_rate": 0.010693757519048256,
+          "alert_hours_per_positive_patient": 12.395209580838323,
+          "alert_hours_per_negative_patient": 0.15318807646036625,
+          "false_alert_day_rate": 0.029572134197190326
+        },
+        "lead_time": {
+          "detected_positive_patients": 125,
+          "median_lead_hours": 6.0,
+          "min_lead_hours": 1.0,
+          "max_lead_hours": 6.0
+        },
+        "ece": 8.906338301427626e-05,
+        "raw_brier": 0.1779640167951584
+      },
+      "elapsed_seconds": 38.36535167694092
+    },
+    "lgbm_full": {
+      "model": "lgbm_full",
+      "status": "completed",
+      "best_iteration": 1,
+      "scale_pos_weight": 107.13317563571852,
+      "threshold_options": {
+        "0.02": {
+          "threshold": 0.5,
+          "false_alert_days": 0,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.0,
+          "patient_sensitivity": 0.0,
+          "row_precision": 0.0,
+          "budget_met": true
+        },
+        "0.05": {
+          "threshold": 0.5,
+          "false_alert_days": 0,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.0,
+          "patient_sensitivity": 0.0,
+          "row_precision": 0.0,
+          "budget_met": true
+        },
+        "0.10": {
+          "threshold": 0.06479182306404112,
+          "false_alert_days": 1086,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.06984821198868021,
+          "patient_sensitivity": 0.3852295409181637,
+          "row_precision": 0.06479182306404112,
+          "budget_met": true
+        }
+      },
+      "selected_budget": 0.05,
+      "raw_validation_brier": 0.03176412006770813,
+      "calibrated_validation_brier": 0.008983523724069626,
+      "raw_validation_ece": 0.09242107794346612,
+      "calibrated_validation_ece": 0.0,
+      "test": {
+        "threshold": 0.5,
+        "roc_auc": 0.7746560435200818,
+        "average_precision": 0.04041103206247515,
+        "brier_score": 0.00888233433104434,
+        "accuracy": 0.9908280655944207,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "specificity": 1.0,
+        "false_positive_rate": 0.0,
+        "true_positive_rate": 0.0,
+        "tn": 302047,
+        "fp": 0,
+        "fn": 2796,
+        "tp": 0,
+        "support": 304843,
+        "positive_support": 2796,
+        "patient_level": {
+          "positive_patients": 501,
+          "negative_patients": 7481,
+          "patient_sensitivity": 0.0,
+          "patient_false_alert_rate": 0.0,
+          "alert_hours_per_positive_patient": 0.0,
+          "alert_hours_per_negative_patient": 0.0,
+          "false_alert_day_rate": 0.0
+        },
+        "lead_time": {
+          "detected_positive_patients": 0,
+          "median_lead_hours": null,
+          "min_lead_hours": null,
+          "max_lead_hours": null
+        },
+        "ece": 2.314509199491041e-05,
+        "raw_brier": 0.03109003603399432
+      },
+      "elapsed_seconds": 17.686643362045288
+    },
+    "catboost_full": {
+      "model": "catboost_full",
+      "status": "completed",
+      "best_iteration": 49,
+      "scale_pos_weight": 107.13317563571852,
+      "threshold_options": {
+        "0.02": {
+          "threshold": 0.08560650029019153,
+          "false_alert_days": 283,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.018201697967584255,
+          "patient_sensitivity": 0.23952095808383234,
+          "row_precision": 0.08970358814352575,
+          "budget_met": true
+        },
+        "0.05": {
+          "threshold": 0.05731225296442688,
+          "false_alert_days": 591,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.038011319783895034,
+          "patient_sensitivity": 0.35129740518962077,
+          "row_precision": 0.07820972337101369,
+          "budget_met": true
+        },
+        "0.10": {
+          "threshold": 0.03446969696969698,
+          "false_alert_days": 1417,
+          "negative_days": 15548,
+          "false_alert_day_rate": 0.09113712374581939,
+          "patient_sensitivity": 0.47704590818363274,
+          "row_precision": 0.06361499839760709,
+          "budget_met": true
+        }
+      },
+      "selected_budget": 0.05,
+      "raw_validation_brier": 0.15025895198959513,
+      "calibrated_validation_brier": 0.008935222672092027,
+      "raw_validation_ece": 0.3464188748030878,
+      "calibrated_validation_ece": 1.818934457173774e-20,
+      "test": {
+        "threshold": 0.05731225296442688,
+        "roc_auc": 0.8064210539612607,
+        "average_precision": 0.04895064437595034,
+        "brier_score": 0.008861115692196256,
+        "accuracy": 0.96140308289841,
+        "precision": 0.0766471587691146,
+        "recall": 0.290414878397711,
+        "f1": 0.12128454070201643,
+        "specificity": 0.9676143116799704,
+        "false_positive_rate": 0.032385688320029665,
+        "true_positive_rate": 0.290414878397711,
+        "tn": 292265,
+        "fp": 9782,
+        "fn": 1984,
+        "tp": 812,
+        "support": 304843,
+        "positive_support": 2796,
+        "patient_level": {
+          "positive_patients": 501,
+          "negative_patients": 7481,
+          "patient_sensitivity": 0.35129740518962077,
+          "patient_false_alert_rate": 0.011763133270953081,
+          "alert_hours_per_positive_patient": 16.910179640718564,
+          "alert_hours_per_negative_patient": 0.283651918192755,
+          "false_alert_day_rate": 0.036179357239078835
+        },
+        "lead_time": {
+          "detected_positive_patients": 158,
+          "median_lead_hours": 6.0,
+          "min_lead_hours": 1.0,
+          "max_lead_hours": 6.0
+        },
+        "ece": 0.00015432399092246522,
+        "raw_brier": 0.1496008036163634
+      },
+      "elapsed_seconds": 232.5681233406067
+    }
+  }
+}

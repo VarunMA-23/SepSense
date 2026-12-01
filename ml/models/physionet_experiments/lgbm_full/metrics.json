@@ -1,0 +1,77 @@
+{
+  "model": "lgbm_full",
+  "status": "completed",
+  "best_iteration": 1,
+  "scale_pos_weight": 107.13317563571852,
+  "threshold_options": {
+    "0.02": {
+      "threshold": 0.5,
+      "false_alert_days": 0,
+      "negative_days": 15548,
+      "false_alert_day_rate": 0.0,
+      "patient_sensitivity": 0.0,
+      "row_precision": 0.0,
+      "budget_met": true
+    },
+    "0.05": {
+      "threshold": 0.5,
+      "false_alert_days": 0,
+      "negative_days": 15548,
+      "false_alert_day_rate": 0.0,
+      "patient_sensitivity": 0.0,
+      "row_precision": 0.0,
+      "budget_met": true
+    },
+    "0.10": {
+      "threshold": 0.06479182306404112,
+      "false_alert_days": 1086,
+      "negative_days": 15548,
+      "false_alert_day_rate": 0.06984821198868021,
+      "patient_sensitivity": 0.3852295409181637,
+      "row_precision": 0.06479182306404112,
+      "budget_met": true
+    }
+  },
+  "selected_budget": 0.05,
+  "raw_validation_brier": 0.03176412006770813,
+  "calibrated_validation_brier": 0.008983523724069626,
+  "raw_validation_ece": 0.09242107794346612,
+  "calibrated_validation_ece": 0.0,
+  "test": {
+    "threshold": 0.5,
+    "roc_auc": 0.7746560435200818,
+    "average_precision": 0.04041103206247515,
+    "brier_score": 0.00888233433104434,
+    "accuracy": 0.9908280655944207,
+    "precision": 0.0,
+    "recall": 0.0,
+    "f1": 0.0,
+    "specificity": 1.0,
+    "false_positive_rate": 0.0,
+    "true_positive_rate": 0.0,
+    "tn": 302047,
+    "fp": 0,
+    "fn": 2796,
+    "tp": 0,
+    "support": 304843,
+    "positive_support": 2796,
+    "patient_level": {
+      "positive_patients": 501,
+      "negative_patients": 7481,
+      "patient_sensitivity": 0.0,
+      "patient_false_alert_rate": 0.0,
+      "alert_hours_per_positive_patient": 0.0,
+      "alert_hours_per_negative_patient": 0.0,
+      "false_alert_day_rate": 0.0
+    },
+    "lead_time": {
+      "detected_positive_patients": 0,
+      "median_lead_hours": null,
+      "min_lead_hours": null,
+      "max_lead_hours": null
+    },
+    "ece": 2.314509199491041e-05,
+    "raw_brier": 0.03109003603399432
+  },
+  "elapsed_seconds": 17.686643362045288
+}

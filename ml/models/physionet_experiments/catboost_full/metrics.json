@@ -1,0 +1,77 @@
+{
+  "model": "catboost_full",
+  "status": "completed",
+  "best_iteration": 49,
+  "scale_pos_weight": 107.13317563571852,
+  "threshold_options": {
+    "0.02": {
+      "threshold": 0.08560650029019153,
+      "false_alert_days": 283,
+      "negative_days": 15548,
+      "false_alert_day_rate": 0.018201697967584255,
+      "patient_sensitivity": 0.23952095808383234,
+      "row_precision": 0.08970358814352575,
+      "budget_met": true
+    },
+    "0.05": {
+      "threshold": 0.05731225296442688,
+      "false_alert_days": 591,
+      "negative_days": 15548,
+      "false_alert_day_rate": 0.038011319783895034,
+      "patient_sensitivity": 0.35129740518962077,
+      "row_precision": 0.07820972337101369,
+      "budget_met": true
+    },
+    "0.10": {
+      "threshold": 0.03446969696969698,
+      "false_alert_days": 1417,
+      "negative_days": 15548,
+      "false_alert_day_rate": 0.09113712374581939,
+      "patient_sensitivity": 0.47704590818363274,
+      "row_precision": 0.06361499839760709,
+      "budget_met": true
+    }
+  },
+  "selected_budget": 0.05,
+  "raw_validation_brier": 0.15025895198959513,
+  "calibrated_validation_brier": 0.008935222672092027,
+  "raw_validation_ece": 0.3464188748030878,
+  "calibrated_validation_ece": 1.818934457173774e-20,
+  "test": {
+    "threshold": 0.05731225296442688,
+    "roc_auc": 0.8064210539612607,
+    "average_precision": 0.04895064437595034,
+    "brier_score": 0.008861115692196256,
+    "accuracy": 0.96140308289841,
+    "precision": 0.0766471587691146,
+    "recall": 0.290414878397711,
+    "f1": 0.12128454070201643,
+    "specificity": 0.9676143116799704,
+    "false_positive_rate": 0.032385688320029665,
+    "true_positive_rate": 0.290414878397711,
+    "tn": 292265,
+    "fp": 9782,
+    "fn": 1984,
+    "tp": 812,
+    "support": 304843,
+    "positive_support": 2796,
+    "patient_level": {
+      "positive_patients": 501,
+      "negative_patients": 7481,
+      "patient_sensitivity": 0.35129740518962077,
+      "patient_false_alert_rate": 0.011763133270953081,
+      "alert_hours_per_positive_patient": 16.910179640718564,
+      "alert_hours_per_negative_patient": 0.283651918192755,
+      "false_alert_day_rate": 0.036179357239078835
+    },
+    "lead_time": {
+      "detected_positive_patients": 158,
+      "median_lead_hours": 6.0,
+      "min_lead_hours": 1.0,
+      "max_lead_hours": 6.0
+    },
+    "ece": 0.00015432399092246522,
+    "raw_brier": 0.1496008036163634
+  },
+  "elapsed_seconds": 232.5681233406067
+}

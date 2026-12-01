@@ -163,6 +163,7 @@ class WorldModelService:
             obs_vec=obs_vec,
             mask_vec=mask_vec,
             action_vec=action_vec,
+            raw_obs=observation,
         )
 
         return stat_warnings + obs_warnings
