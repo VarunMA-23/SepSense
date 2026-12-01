@@ -1,0 +1,109 @@
+.data-sources.panel {
+  margin-top: 1.5rem;
+}
+
+.data-sources-note {
+  max-width: 52rem;
+  color: var(--text-muted, #5a6472);
+  font-size: 0.95rem;
+}
+
+.demo-banner {
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--accent, #e67e22);
+  background: var(--surface-2, rgba(0, 0, 0, 0.04));
+}
+
+.ds-config-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 1rem 0;
+}
+
+.ds-config-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.ds-config-row input {
+  min-width: 12rem;
+  padding: 0.4rem 0.5rem;
+}
+
+.ds-plugin-list {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0;
+  display: grid;
+  gap: 1rem;
+}
+
+.ds-plugin-card {
+  border: 1px solid var(--border, #d8dee6);
+  border-radius: 8px;
+  padding: 1rem;
+}
+
+.ds-plugin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.source-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+
+.source-synthetic {
+  background: #fff3cd;
+  color: #7a5b00;
+}
+
+.source-replay {
+  background: #d1ecf1;
+  color: #0c5460;
+}
+
+.source-live {
+  background: #d4edda;
+  color: #155724;
+}
+
+.source-external {
+  background: #e2e3e5;
+  color: #383d41;
+}
+
+.ds-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 0.75rem 0;
+  font-size: 0.85rem;
+}
+
+.ds-stat-pair dt {
+  font-weight: 600;
+}
+
+.ds-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.ds-message {
+  color: var(--accent, #2d6a4f);
+}
+
+.ds-error {
+  color: #b42318;
+}

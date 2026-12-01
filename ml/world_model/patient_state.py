@@ -61,6 +61,8 @@ class WorldModelPatientState:
 
     # Last simulation ID generated for this patient
     last_simulation_id: Optional[str] = None
+    last_prediction_at: Optional[datetime] = None
+    stream_data_class: Optional[str] = None
 
     def push(
         self,

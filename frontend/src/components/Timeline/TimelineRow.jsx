@@ -390,6 +390,11 @@ const TimelineRow = ({
         <div className="timeline-patient-label">
           <div className="patient-id">
             {patient.patient.subject_id}
+            {patient.dataClass && (
+              <span className={`source-badge-timeline source-${patient.dataClass.toLowerCase()}`}>
+                {patient.dataClass}
+              </span>
+            )}
             {hasICU && <span className="icu-badge">ICU</span>}
           </div>
           <div className="patient-info">

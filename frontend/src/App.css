@@ -482,6 +482,14 @@
   background: var(--color-emergency);
 }
 
+.monitoring-section.section {
+  max-width: 1440px;
+}
+
+.monitoring-dashboard-layout {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+
 .dashboard-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;

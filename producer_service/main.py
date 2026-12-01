@@ -1,41 +1,34 @@
 """
-Producer Service - Standalone Kafka Producer with Embedded Clock
+Producer Service - Adapter-based event sources with embedded simulation clock.
 
-Runs on port 9001, completely isolated from consumer service.
+Runs on port 9001.
 """
 
-import os
 import sys
 import logging
 import asyncio
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-# Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from coordinator.clock_service import SimulationClock
-from backend.api.threaded_producer import ThreadedProducerOrchestrator
+from adapters.manager import AdapterManager
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 
-# Global state
 clock: Optional[SimulationClock] = None
-tick_task: Optional[asyncio.Task] = None
-producer_orchestrator: Optional[ThreadedProducerOrchestrator] = None
-producer_config: Optional[dict] = None
+adapter_manager: Optional[AdapterManager] = None
 
 
-# Pydantic models
 class ClockConfig(BaseModel):
     start_time: str
     tick_minutes: int = 60
@@ -46,112 +39,53 @@ class TickInterval(BaseModel):
 
 
 class SimulationConfig(BaseModel):
+    """Legacy MIMIC replay start (maps to mimic-replay plugin)."""
+
     subject_ids: list[int]
     start_time: str
-    tick_interval: float = 2.0
     tick_minutes: int = 60
+    tick_interval: float = 2.0
     max_ticks: Optional[int] = None
 
 
-# Auto-tick function
-async def auto_tick_loop(interval_seconds: float):
-    """Background task that auto-ticks the clock"""
-    global clock
-    while True:
-        try:
-            await asyncio.sleep(interval_seconds)
-            if clock and clock.is_running:
-                clock.tick()
-        except asyncio.CancelledError:
-            logger.info("Auto-tick loop cancelled")
-            break
-        except Exception as e:
-            logger.error(f"Error in auto-tick loop: {e}", exc_info=True)
+class PluginStartRequest(BaseModel):
+    config: dict[str, Any] = Field(default_factory=dict)
+    tick_minutes: int = 15
+    tick_interval: float = 2.0
+    max_ticks: Optional[int] = None
+    start_time: Optional[str] = None
 
 
-async def start_auto_tick(interval: TickInterval):
-    """Start auto-tick background task"""
-    global tick_task, clock
-
-    # Stop existing task
-    if tick_task and not tick_task.done():
-        tick_task.cancel()
-        try:
-            await tick_task
-        except asyncio.CancelledError:
-            pass
-
-    # Start new task
-    if clock:
-        clock.set_running(True)
-        tick_task = asyncio.create_task(auto_tick_loop(interval.interval_seconds))
-        logger.info(f"Auto-tick started (interval: {interval.interval_seconds}s)")
+class PluginConfigureRequest(BaseModel):
+    config: dict[str, Any] = Field(default_factory=dict)
 
 
-async def stop_auto_tick():
-    """Stop auto-tick background task"""
-    global tick_task, clock
-
-    if clock:
-        clock.set_running(False)
-
-    if tick_task and not tick_task.done():
-        tick_task.cancel()
-        try:
-            await tick_task
-        except asyncio.CancelledError:
-            pass
-        logger.info("Auto-tick stopped")
-
-
-# Lifespan
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Startup and shutdown logic"""
-    global clock
-
-    # Startup
-    logger.info("🚀 Starting Producer Service...")
-
-    # Initialize clock with default time
-    clock = SimulationClock(
-        start_time="2116-06-26 18:00:00",
-        tick_minutes=60
-    )
-    logger.info(f"✅ Clock initialized: {clock.get_status()['current_time']}")
+    global clock, adapter_manager
+    logger.info("Starting Producer Service (adapter mode)...")
+    clock = SimulationClock(start_time="2116-06-26 18:00:00", tick_minutes=60)
+    adapter_manager = AdapterManager()
+    adapter_manager.set_clock(clock)
 
     yield
 
-    # Shutdown
-    logger.info("🛑 Shutting down Producer Service...")
-
-    # Stop producer if running
-    if producer_orchestrator and producer_orchestrator.running:
-        producer_orchestrator.stop()
-        await asyncio.to_thread(producer_orchestrator.join, timeout=5.0)
-
-    # Stop auto-tick
-    await stop_auto_tick()
-
-    logger.info("✅ Producer Service shutdown complete")
+    logger.info("Shutting down Producer Service...")
+    if adapter_manager:
+        adapter_manager.shutdown()
+    logger.info("Producer Service shutdown complete")
 
 
-# Create FastAPI app
 app = FastAPI(
     title="Sepsense Producer Service",
-    description="Standalone Kafka producer with embedded simulation clock",
-    version="1.0.0",
-    lifespan=lifespan
+    description="Kafka producers via pluggable data source adapters",
+    version="2.0.0",
+    lifespan=lifespan,
 )
 
 
-# ============================================================================
-# CLOCK ENDPOINTS
-# ============================================================================
-
 @app.get("/clock/status")
 async def get_clock_status():
-    """Get current clock status"""
     if not clock:
         raise HTTPException(status_code=500, detail="Clock not initialized")
     return clock.get_status()
@@ -159,157 +93,169 @@ async def get_clock_status():
 
 @app.post("/clock/reset")
 async def reset_clock(config: ClockConfig):
-    """Reset clock to a new time"""
-    global clock
     if not clock:
         raise HTTPException(status_code=500, detail="Clock not initialized")
+    from datetime import timedelta
 
     clock.reset(config.start_time)
-    logger.info(f"Clock reset to {config.start_time}")
+    clock.tick_size = timedelta(minutes=config.tick_minutes)
     return clock.get_status()
 
 
 @app.post("/clock/tick")
 async def manual_tick():
-    """Manually advance the clock by one tick"""
     if not clock:
         raise HTTPException(status_code=500, detail="Clock not initialized")
-
     new_window = clock.tick()
-    logger.info(f"Manual tick: {new_window[0]} → {new_window[1]}")
     return {
         "window_start": new_window[0].strftime("%Y-%m-%d %H:%M:%S"),
-        "window_end": new_window[1].strftime("%Y-%m-%d %H:%M:%S")
+        "window_end": new_window[1].strftime("%Y-%m-%d %H:%M:%S"),
     }
 
 
-@app.post("/clock/start")
-async def start_clock(interval: TickInterval):
-    """Start clock auto-tick"""
-    await start_auto_tick(interval)
-    return {"message": "Clock auto-tick started", "interval_seconds": interval.interval_seconds}
-
-
-@app.post("/clock/stop")
-async def stop_clock():
-    """Stop clock auto-tick"""
-    await stop_auto_tick()
-    return {"message": "Clock auto-tick stopped"}
-
-
 # ============================================================================
-# PRODUCER ENDPOINTS
+# LEGACY PRODUCER ENDPOINTS (mimic-replay)
 # ============================================================================
+
 
 @app.post("/start")
 async def start_producer(config: SimulationConfig):
-    """
-    Start the producer with the given configuration.
-    This resets the clock, starts auto-tick, and begins producing to Kafka.
-    """
-    global producer_orchestrator, producer_config, clock
-
-    # Check if already running
-    if producer_orchestrator and producer_orchestrator.running:
-        raise HTTPException(
-            status_code=400,
-            detail="Producer already running. Stop it first."
-        )
-
+    if not adapter_manager:
+        raise HTTPException(status_code=500, detail="Adapter manager not ready")
     try:
-        # Reset clock
-        logger.info(f"Resetting clock to {config.start_time}")
-        clock.reset(config.start_time)
-
-        # Start auto-tick
-        logger.info(f"Starting clock auto-tick (interval: {config.tick_interval}s)")
-        await start_auto_tick(TickInterval(interval_seconds=config.tick_interval))
-
-        # Create producer orchestrator
-        logger.info("Creating producer orchestrator...")
-        producer_orchestrator = ThreadedProducerOrchestrator(
-            clock=clock,
-            subject_ids=config.subject_ids,
+        plugin_config = {
+            "subject_ids": config.subject_ids,
+            "start_time": config.start_time,
+        }
+        adapter_manager.start_plugin(
+            "mimic-replay",
+            plugin_config,
             tick_interval=config.tick_interval,
-            max_ticks=config.max_ticks
+            max_ticks=config.max_ticks,
+            tick_minutes=config.tick_minutes,
         )
-
-        # Start producer thread
-        logger.info("Starting producer thread...")
-        producer_orchestrator.start()
-
-        # Store config
-        producer_config = config.dict()
-
-        logger.info("✅ Producer started successfully")
-
         return {
             "status": "running",
-            "config": producer_config,
-            "clock_status": clock.get_status()
+            "config": config.model_dump(),
+            "active_plugin_id": "mimic-replay",
+            "clock_status": clock.get_status(),
         }
-
-    except Exception as e:
-        logger.error(f"Failed to start producer: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to start producer: {str(e)}")
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Failed to start mimic-replay")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.post("/stop")
 async def stop_producer():
-    """Stop the producer"""
-    global producer_orchestrator, producer_config
-
-    if not producer_orchestrator or not producer_orchestrator.running:
-        return {"message": "Producer is not running", "status": "stopped"}
-
-    # Signal stop
-    logger.info("Stopping producer thread...")
-    producer_orchestrator.stop()
-
-    # Wait for thread to finish
-    await asyncio.to_thread(producer_orchestrator.join, timeout=5.0)
-
-    # Stop clock auto-tick
-    await stop_auto_tick()
-
-    producer_orchestrator = None
-    producer_config = None
-
-    logger.info("✅ Producer stopped")
-
-    return {
-        "message": "Producer stopped",
-        "status": "stopped"
-    }
+    if not adapter_manager:
+        return {"message": "Not initialized", "status": "stopped"}
+    return adapter_manager.stop_plugin()
 
 
 @app.get("/status")
 async def get_producer_status():
-    """Get current producer status"""
-    if not producer_orchestrator:
-        return {
-            "status": "stopped",
-            "running": False,
-            "config": None,
-            "tick_count": 0,
-            "totals": {}
-        }
+    if not adapter_manager:
+        return {"status": "stopped", "running": False}
+    return adapter_manager.simulation_status_compat()
 
-    return {
-        "status": "running" if producer_orchestrator.running else "stopped",
-        "running": producer_orchestrator.running,
-        "config": producer_config,
-        "tick_count": producer_orchestrator.tick_count,
-        "totals": producer_orchestrator.totals
-    }
+
+# ============================================================================
+# PLUGIN API
+# ============================================================================
+
+
+@app.get("/api/plugins")
+async def list_plugins():
+    if not adapter_manager:
+        return {"plugins": []}
+    return {"plugins": adapter_manager.list_plugins()}
+
+
+@app.get("/api/plugins/{plugin_id}/status")
+async def plugin_status(plugin_id: str):
+    if not adapter_manager:
+        raise HTTPException(status_code=500, detail="Adapter manager not ready")
+    try:
+        return adapter_manager.get_status(plugin_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/plugins/{plugin_id}/configure")
+async def plugin_configure(plugin_id: str, body: PluginConfigureRequest):
+    if not adapter_manager:
+        raise HTTPException(status_code=500, detail="Adapter manager not ready")
+    try:
+        return adapter_manager.configure(plugin_id, body.config)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/plugins/{plugin_id}/start")
+async def plugin_start(plugin_id: str, body: PluginStartRequest):
+    if not adapter_manager:
+        raise HTTPException(status_code=500, detail="Adapter manager not ready")
+    config = dict(body.config)
+    if body.start_time:
+        config.setdefault("start_time", body.start_time)
+    try:
+        return adapter_manager.start_plugin(
+            plugin_id,
+            config,
+            tick_interval=body.tick_interval,
+            max_ticks=body.max_ticks,
+            tick_minutes=body.tick_minutes,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/plugins/{plugin_id}/stop")
+async def plugin_stop(plugin_id: str):
+    if not adapter_manager:
+        raise HTTPException(status_code=500, detail="Adapter manager not ready")
+    return adapter_manager.stop_plugin(plugin_id)
+
+
+@app.post("/api/plugins/{plugin_id}/pause")
+async def plugin_pause(plugin_id: str):
+    if not adapter_manager:
+        raise HTTPException(status_code=500, detail="Adapter manager not ready")
+    return adapter_manager.pause_plugin(plugin_id)
+
+
+@app.post("/api/plugins/{plugin_id}/resume")
+async def plugin_resume(plugin_id: str):
+    if not adapter_manager:
+        raise HTTPException(status_code=500, detail="Adapter manager not ready")
+    return adapter_manager.resume_plugin(plugin_id)
+
+
+@app.post("/api/plugins/{plugin_id}/reset")
+async def plugin_reset(plugin_id: str, body: PluginStartRequest):
+    if not adapter_manager:
+        raise HTTPException(status_code=500, detail="Adapter manager not ready")
+    config = dict(body.config)
+    if body.start_time:
+        config.setdefault("start_time", body.start_time)
+    return adapter_manager.reset_plugin(
+        plugin_id,
+        config,
+    )
 
 
 @app.get("/health")
 async def health_check():
-    """Health check endpoint"""
-    return {"status": "healthy", "service": "producer"}
+    return {"status": "healthy", "service": "producer", "mode": "adapters"}
 
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(app, host="0.0.0.0", port=9001)

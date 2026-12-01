@@ -38,6 +38,24 @@
 }
 .wm-panel__close:hover { color: #111; }
 
+.wm-stream-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border: 1px solid var(--border, #e5e7eb);
+  font-size: 12px;
+}
+
+.wm-stream-stats strong {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  color: #6b7280;
+  margin-bottom: 2px;
+}
+
 .wm-simulation-badge {
   background: #fef3c7;
   color: #92400e;

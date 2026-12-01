@@ -55,7 +55,11 @@ function buildObservationHistory(patient) {
     (ce.values || []).forEach(({ time, value_numeric }) => {
       if (value_numeric == null || !time) return;
       const obs = obsByTime.get(time) || { timestamp: time };
-      obs[featureName] = value_numeric;
+      let val = value_numeric;
+      if (featureName === 'temperature' && (ce.label || '').toLowerCase().includes('fahrenheit')) {
+        val = ((val - 32) * 5) / 9;
+      }
+      obs[featureName] = val;
       obsByTime.set(time, obs);
     });
   });
@@ -109,9 +113,11 @@ export default function WorldModelPanel({ patient, onClose }) {
   const [activeScenario, setActiveScenario] = useState('baseline');
   const [hasRun, setHasRun]               = useState(false);
 
-  // Fetch status on mount
   useEffect(() => {
-    if (patientId) fetchStatus();
+    if (!patientId) return undefined;
+    fetchStatus();
+    const t = setInterval(fetchStatus, 5000);
+    return () => clearInterval(t);
   }, [patientId, fetchStatus]);
 
   const handleRunSimulation = useCallback(async () => {
@@ -162,6 +168,43 @@ export default function WorldModelPanel({ patient, onClose }) {
           Never use these predictions as the sole basis for treatment decisions.
         </p>
       </div>
+
+      {status && (
+        <div className="wm-stream-stats" aria-label="Live World Model ingestion">
+          <div>
+            <strong>Model</strong>
+            <span>{status.model_available ? 'Available' : 'Unavailable'}</span>
+          </div>
+          <div>
+            <strong>Observations received</strong>
+            <span>{status.observation_count ?? 0}</span>
+          </div>
+          <div>
+            <strong>Last observation</strong>
+            <span>{status.last_observation_at || '—'}</span>
+          </div>
+          <div>
+            <strong>Last prediction</strong>
+            <span>{status.last_prediction_at || '—'}</span>
+          </div>
+          <div>
+            <strong>Missing features</strong>
+            <span>
+              {status.missing_fraction != null
+                ? `${(status.missing_fraction * 100).toFixed(0)}%`
+                : '—'}
+            </span>
+          </div>
+          {status.data_class && (
+            <div>
+              <strong>Provenance</strong>
+              <span className={`provenance-chip ${status.data_class.toLowerCase()}`}>
+                {status.data_class}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Controls */}
       <SimulationControls

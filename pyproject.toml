@@ -45,7 +45,14 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["Sepsense*"]
+include = ["Sepsense*", "adapters*"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.uv]
 dev-dependencies = [

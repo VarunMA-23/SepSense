@@ -27,7 +27,12 @@ const LabDetailPanel = ({ labs, onClose }) => {
           </thead>
           <tbody>
             {labs.map((lab, idx) => (
-              <tr key={idx} className={lab.lab.flag === 'abnormal' ? 'abnormal-row' : ''}>
+              <tr
+                key={idx}
+                className={
+                  lab.lab.flag && lab.lab.flag.toUpperCase() === 'ABNORMAL' ? 'abnormal-row' : ''
+                }
+              >
                 <td className="test-name">{lab.lab.test_name}</td>
                 <td className="test-value">{lab.lab.value_numeric || 'N/A'}</td>
                 <td className="test-unit">{lab.lab.unit || '-'}</td>

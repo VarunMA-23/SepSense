@@ -8,6 +8,34 @@
 import { useState, useEffect, useRef } from 'react';
 import { createDemoPatients, demoMode } from '../data/demoData';
 
+const provenanceClass = (event) => event?.provenance?.data_class ?? null;
+
+const MAX_CLINICAL_FEED = 400;
+const MAX_VITAL_POINTS = 240;
+
+let feedSeq = 0;
+
+function makeFeedEntry(type, payload) {
+  feedSeq += 1;
+  const patientId = payload.patient?.subject_id || payload.patient;
+  return {
+    id: `${type}-${patientId}-${feedSeq}`,
+    type,
+    patientId,
+    eventTime: payload.event_time || payload.intime || null,
+    simulationTime: payload.provenance?.simulation_time || null,
+    dataClass: payload.provenance?.data_class || null,
+    pluginId: payload.provenance?.plugin_id || null,
+    summary: payload._feedSummary || type,
+    raw: payload,
+    receivedAt: Date.now(),
+  };
+}
+
+function prependFeed(setter, entry) {
+  setter((prev) => [entry, ...prev].slice(0, MAX_CLINICAL_FEED));
+}
+
 export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sepsisAlertsUrl, maxPatients = 20) => {
   const [patients, setPatients] = useState(() => demoMode ? createDemoPatients() : new Map());
   const [connectionStatus, setConnectionStatus] = useState(() => demoMode
@@ -33,6 +61,7 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
   const sepsisAlertsSourceRef = useRef(null);
   const reconnectTimeoutsRef = useRef({ admissions: null, labs: null, icu: null, vitals: null, sepsisAlerts: null });
   const reconnectAttemptsRef = useRef({ admissions: 0, labs: 0, icu: 0, vitals: 0, sepsisAlerts: 0 });
+  const [clinicalEventFeed, setClinicalEventFeed] = useState([]);
 
   useEffect(() => {
     if (demoMode) return undefined;
@@ -54,6 +83,8 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
       eventSource.addEventListener('admission', (event) => {
         try {
           const admission = JSON.parse(event.data);
+          admission._feedSummary = `Admission · ${admission.admission?.type || '—'} · ${admission.admission?.location || '—'}`;
+          prependFeed(setClinicalEventFeed, makeFeedEntry('admission', admission));
 
           setPatients((prevPatients) => {
             const newPatients = new Map(prevPatients);
@@ -66,7 +97,9 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
                 ...patientData,
                 admissions: [...patientData.admissions, admission].sort(
                   (a, b) => new Date(a.event_time) - new Date(b.event_time)
-                )
+                ),
+                dataClass: provenanceClass(admission) || patientData.dataClass,
+                sourcePluginId: admission.provenance?.plugin_id || patientData.sourcePluginId,
               });
             } else {
               // Create new patient entry
@@ -77,7 +110,9 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
                 icuStays: [],
                 chartevents: {},
                 sepsisAlerts: [],
-                firstSeen: new Date(admission.event_time)
+                firstSeen: new Date(admission.event_time),
+                dataClass: provenanceClass(admission),
+                sourcePluginId: admission.provenance?.plugin_id ?? null,
               };
 
               // FIFO eviction if exceeding max patients
@@ -137,6 +172,8 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
       eventSource.addEventListener('lab', (event) => {
         try {
           const lab = JSON.parse(event.data);
+          lab._feedSummary = `Lab · ${lab.lab?.test_name || '—'} = ${lab.lab?.value_numeric ?? '—'} ${lab.lab?.unit || ''}`.trim();
+          prependFeed(setClinicalEventFeed, makeFeedEntry('lab', lab));
 
           setPatients((prevPatients) => {
             const newPatients = new Map(prevPatients);
@@ -145,11 +182,17 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
             if (newPatients.has(patientId)) {
               // Add lab to existing patient
               const patientData = newPatients.get(patientId);
+              const labId = lab.lab?.labevent_id;
+              const already = labId
+                && patientData.labs.some((l) => l.lab?.labevent_id === labId);
+              const nextLabs = already
+                ? patientData.labs
+                : [...patientData.labs, lab].sort(
+                  (a, b) => new Date(a.event_time) - new Date(b.event_time)
+                );
               newPatients.set(patientId, {
                 ...patientData,
-                labs: [...patientData.labs, lab].sort(
-                  (a, b) => new Date(a.event_time) - new Date(b.event_time)
-                )
+                labs: nextLabs,
               });
             } else {
               // Handle late-arriving labs (before admission event)
@@ -219,6 +262,8 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
       eventSource.addEventListener('icu', (event) => {
         try {
           const icuAdmission = JSON.parse(event.data);
+          icuAdmission._feedSummary = `ICU admission · ${icuAdmission.icu_stay?.first_careunit || 'ICU'}`;
+          prependFeed(setClinicalEventFeed, makeFeedEntry('icu', icuAdmission));
 
           setPatients((prevPatients) => {
             const newPatients = new Map(prevPatients);
@@ -323,6 +368,9 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
       eventSource.addEventListener('chartevent', (event) => {
         try {
           const charteventData = JSON.parse(event.data);
+          const ce = charteventData.chartevent;
+          charteventData._feedSummary = `Vitals · ${ce?.label || '—'} = ${ce?.value_numeric ?? '—'} ${ce?.unit || ''}`.trim();
+          prependFeed(setClinicalEventFeed, makeFeedEntry('vitals', charteventData));
 
           setPatients((prevPatients) => {
             const newPatients = new Map(prevPatients);
@@ -344,14 +392,19 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
                 };
               }
 
-              // Limit values to last 100 points per itemid
-              const values = [...chartevents[itemid].values, {
+              const newPoint = {
                 time: charteventData.event_time,
                 value_numeric: charteventData.chartevent.value_numeric,
-                value_text: charteventData.chartevent.value_text
-              }];
+                value_text: charteventData.chartevent.value_text,
+              };
+              const dup = chartevents[itemid].values.some(
+                (v) => v.time === newPoint.time && v.value_numeric === newPoint.value_numeric
+              );
+              const values = dup
+                ? chartevents[itemid].values
+                : [...chartevents[itemid].values, newPoint];
 
-              if (values.length > 100) {
+              while (values.length > MAX_VITAL_POINTS) {
                 values.shift();
               }
 
@@ -442,19 +495,29 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
       eventSource.addEventListener('sepsis-alert', (event) => {
         try {
           const alert = JSON.parse(event.data);
+          const pct = alert.prediction?.sepsis_probability;
+          alert._feedSummary = `Sepsis alert · ${pct != null ? `${(pct * 100).toFixed(1)}%` : '—'} · ${alert.prediction?.risk_level || '—'}`;
+          prependFeed(setClinicalEventFeed, makeFeedEntry('sepsis_alert', alert));
 
           setPatients((prevPatients) => {
             const newPatients = new Map(prevPatients);
             const patientId = alert.patient.subject_id;
 
             if (newPatients.has(patientId)) {
-              // Add sepsis alert to existing patient
               const patientData = newPatients.get(patientId);
+              const alertKey = `${alert.event_time}|${alert.admission?.hadm_id || ''}`;
+              const exists = patientData.sepsisAlerts.some(
+                (a) => `${a.event_time}|${a.admission?.hadm_id || ''}` === alertKey
+              );
+              const nextAlerts = exists
+                ? patientData.sepsisAlerts
+                : [...patientData.sepsisAlerts, alert].sort(
+                  (a, b) => new Date(a.event_time) - new Date(b.event_time)
+                );
               newPatients.set(patientId, {
                 ...patientData,
-                sepsisAlerts: [...patientData.sepsisAlerts, alert].sort(
-                  (a, b) => new Date(a.event_time) - new Date(b.event_time)
-                )
+                sepsisAlerts: nextAlerts,
+                dataClass: provenanceClass(alert) || patientData.dataClass,
               });
             } else {
               // Create new patient entry for sepsis alert
@@ -554,6 +617,7 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
   // Function to clear all patient data
   const clearPatients = () => {
     setPatients(demoMode ? createDemoPatients() : new Map());
+    setClinicalEventFeed([]);
   };
 
   // Convert Map to Array for rendering
@@ -565,6 +629,7 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
     patients: patientArray,
     patientMap: patients,
     connectionStatus,
-    clearPatients
+    clinicalEventFeed,
+    clearPatients,
   };
 };

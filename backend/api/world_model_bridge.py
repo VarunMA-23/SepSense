@@ -1,0 +1,227 @@
+"""
+Bridges live adapter/Kafka events into WorldModelService.push_observation().
+
+One aggregated ClinicalObservation is pushed per (patient_id, event_time)
+after vitals and labs for that tick are merged.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Dict, Optional, Set, Tuple
+
+from ml.world_model.schemas import ClinicalObservation, StaticFeatures
+from ml.world_model.service import WorldModelService
+
+logger = logging.getLogger(__name__)
+
+VITAL_BY_ITEMID = {
+    220045: "heart_rate",
+    220179: "sbp",
+    220050: "sbp",
+    220180: "dbp",
+    220051: "dbp",
+    220052: "map",
+    220210: "resp_rate",
+    220277: "spo2",
+    223901: "gcs_total",
+    220739: "gcs_total",
+}
+
+VITAL_BY_LABEL = {
+    "heart rate": "heart_rate",
+    "non invasive blood pressure systolic": "sbp",
+    "arterial blood pressure systolic": "sbp",
+    "non invasive blood pressure diastolic": "dbp",
+    "arterial blood pressure diastolic": "dbp",
+    "arterial blood pressure mean": "map",
+    "non invasive blood pressure mean": "map",
+    "respiratory rate": "resp_rate",
+    "o2 saturation pulseoxymetry": "spo2",
+    "o2 saturation": "spo2",
+    "gcs total": "gcs_total",
+    "temperature fahrenheit": "temperature_f",
+    "temperature celsius": "temperature",
+    "temperature": "temperature",
+}
+
+LAB_BY_TEST = {
+    "creatinine": "creatinine",
+    "bilirubin, total": "bilirubin",
+    "platelet count": "platelets",
+    "platelets": "platelets",
+    "pco2": "paco2",
+}
+
+
+def _parse_event_time(event_time: str) -> datetime:
+    if not event_time:
+        return datetime.utcnow()
+    normalized = event_time.replace(" ", "T", 1) if "T" not in event_time else event_time
+    try:
+        return datetime.fromisoformat(normalized)
+    except ValueError:
+        return datetime.utcnow()
+
+
+def _fahrenheit_to_celsius(value: float) -> float:
+    return (value - 32.0) * 5.0 / 9.0
+
+
+@dataclass
+class _ObservationBucket:
+    timestamp: datetime
+    fields: Dict[str, float] = field(default_factory=dict)
+    provenance: Dict[str, Any] = field(default_factory=dict)
+
+
+class StreamingWorldModelBridge:
+    """Accumulates streaming events and pushes one observation per simulation step."""
+
+    def __init__(self, service: Optional[WorldModelService] = None):
+        self.service = service
+        self._static: Dict[str, StaticFeatures] = {}
+        self._provenance: Dict[str, Dict[str, Any]] = {}
+        self._buckets: Dict[Tuple[str, str], _ObservationBucket] = {}
+        self._pushed: Set[Tuple[str, str]] = set()
+
+    def set_service(self, service: WorldModelService) -> None:
+        self.service = service
+
+    def on_admission(self, event_data: dict) -> None:
+        if not self.service or not self.service.is_available:
+            return
+        try:
+            patient = event_data.get("patient") or {}
+            pid = str(patient.get("subject_id", ""))
+            if not pid:
+                return
+            ctx = event_data.get("clinical_context") or {}
+            comorbidities = ctx.get("comorbidities") or {}
+            cci = float(sum(1 for v in comorbidities.values() if v))
+            self._static[pid] = StaticFeatures(
+                age=patient.get("age"),
+                gender=patient.get("gender"),
+                charlson_comorbidity_index=cci if cci > 0 else None,
+            )
+            prov = event_data.get("provenance") or {}
+            self._provenance[pid] = {
+                "data_class": prov.get("data_class"),
+                "plugin_id": prov.get("plugin_id"),
+            }
+        except Exception as exc:
+            logger.debug("World Model bridge admission skipped: %s", exc)
+
+    def on_vitals(self, event_data: dict) -> None:
+        if not self.service or not self.service.is_available:
+            return
+        try:
+            pid = str((event_data.get("patient") or {}).get("subject_id", ""))
+            event_time = event_data.get("event_time")
+            if not pid or not event_time:
+                return
+
+            ce = event_data.get("chartevent") or {}
+            value = ce.get("value_numeric")
+            if value is None:
+                return
+
+            field_key = VITAL_BY_ITEMID.get(ce.get("itemid"))
+            if not field_key:
+                label = (ce.get("label") or "").lower().strip()
+                field_key = VITAL_BY_LABEL.get(label)
+            if not field_key:
+                return
+
+            if field_key == "temperature_f":
+                field_key = "temperature"
+                value = _fahrenheit_to_celsius(float(value))
+            elif field_key == "temperature":
+                unit = (ce.get("unit") or "").lower()
+                label = (ce.get("label") or "").lower()
+                if "fahrenheit" in label or "°f" in unit or unit == "f":
+                    value = _fahrenheit_to_celsius(float(value))
+
+            self._merge(pid, event_time, event_data, {field_key: float(value)})
+        except Exception as exc:
+            logger.debug("World Model bridge vitals skipped: %s", exc)
+
+    def on_lab(self, event_data: dict) -> None:
+        if not self.service or not self.service.is_available:
+            return
+        try:
+            pid = str((event_data.get("patient") or {}).get("subject_id", ""))
+            event_time = event_data.get("event_time")
+            lab = event_data.get("lab") or {}
+            test = (lab.get("test_name") or "").lower().strip()
+            value = lab.get("value_numeric")
+            if not pid or not event_time or value is None:
+                return
+
+            field_key = LAB_BY_TEST.get(test)
+            if not field_key:
+                return
+
+            self._merge(pid, event_time, event_data, {field_key: float(value)})
+        except Exception as exc:
+            logger.debug("World Model bridge lab skipped: %s", exc)
+
+    def _merge(
+        self,
+        patient_id: str,
+        event_time: str,
+        event_data: dict,
+        values: Dict[str, float],
+    ) -> None:
+        key = (patient_id, event_time)
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            self._flush_patient_buckets_except(patient_id, event_time)
+            bucket = _ObservationBucket(timestamp=_parse_event_time(event_time))
+            self._buckets[key] = bucket
+
+        bucket.fields.update(values)
+        prov = event_data.get("provenance") or {}
+        if prov:
+            bucket.provenance.update(
+                {k: prov.get(k) for k in ("data_class", "plugin_id") if prov.get(k)}
+            )
+        if patient_id in self._provenance:
+            bucket.provenance.setdefault(
+                "data_class", self._provenance[patient_id].get("data_class")
+            )
+
+    def _flush_patient_buckets_except(self, patient_id: str, keep_event_time: str) -> None:
+        for key in list(self._buckets.keys()):
+            if key[0] == patient_id and key[1] != keep_event_time:
+                self._flush_key(key)
+
+    def _flush_key(self, key: Tuple[str, str]) -> None:
+        if key in self._pushed:
+            self._buckets.pop(key, None)
+            return
+        bucket = self._buckets.pop(key, None)
+        if not bucket or not bucket.fields:
+            return
+
+        patient_id, _ = key
+        obs = ClinicalObservation(timestamp=bucket.timestamp, **bucket.fields)
+        static = self._static.get(patient_id)
+        try:
+            self.service.push_observation(
+                patient_id,
+                obs,
+                static_features=static,
+                data_class=bucket.provenance.get("data_class"),
+            )
+            self._pushed.add(key)
+        except Exception as exc:
+            logger.warning(
+                "World Model push_observation failed for %s: %s", patient_id, exc
+            )
+
+    @staticmethod
+    def _count_populated(fields: Dict[str, float]) -> int:
+        return len(fields)

@@ -2,24 +2,30 @@
 
 Sepsense is a lightweight real-time sepsis monitoring prototype. It replays MIMIC-IV style clinical events, scores sepsis risk as data arrives, and presents an interactive patient timeline in React.
 
-This is a local prototype intended for a very small group of users. It has no Docker or cloud deployment configuration.
+This is a local prototype intended for a very small group of users. It has no Docker or cloud deployment configuration beyond optional local Redpanda for Kafka.
 
 ## What it does
 
-- **Streaming pipeline:** Admissions, labs, ICU stays and vitals are replayed from SQLite into Kafka topics.
+- **Streaming pipeline:** Admissions, labs, ICU stays and vitals are replayed from SQLite or synthetic adapters into Kafka topics.
 - **Real-time inference:** An XGBoost classifier uses 23 clinical features, with IterativeImputer for missing values and SOFA-based features.
+- **Clinical World Model (optional):** Pretrained SepsisAgent GRU for trajectory simulation when checkpoints are present.
 - **Clinical recommendations:** Optional RAG over Surviving Sepsis Campaign PDFs using MongoDB Atlas and Gemini.
-- **Live dashboard:** FastAPI Server-Sent Events feed a React dashboard with timeline, risk history, labs, vitals and simulation controls.
+- **Live dashboard:** FastAPI Server-Sent Events feed a React dashboard with live monitoring, risk history, labs, vitals and simulation controls.
+
+## Data source adapters
+
+Plugins publish to the same Kafka topics as before. See `adapters/docs/ARCHITECTURE.md`, `adapters/docs/PLUGIN_INTERFACE.md`, and `docs/LOCAL_DEVELOPMENT.md` (local Redpanda + PLAINTEXT). The dashboard **Data sources** panel controls **Synthetic** and **MIMIC replay** when `VITE_DEMO_MODE=false`.
 
 ## Architecture
 
 | Directory | Purpose |
 | --- | --- |
+| `adapters/` | AdapterManager, Kafka publisher, synthetic + MIMIC replay plugins |
 | `producer_service/` | FastAPI service on port 9001 that owns the simulation clock and producer thread |
 | `backend/` | FastAPI service on port 8000 that consumes Kafka and exposes REST + SSE endpoints |
 | `coordinator/` | Simulation clock used by the producer |
 | `producers/` | SQLite-to-Kafka event producers |
-| `ml/` | Feature engineering, training scripts and streaming inference module |
+| `ml/` | Feature engineering, training scripts, streaming inference, World Model |
 | `rag/` | PDF ingestion, embeddings and recommendation generation |
 | `frontend/` | React + Vite dashboard |
 | `_data/` | Local database and credentials (not committed) |
@@ -29,9 +35,10 @@ This is a local prototype intended for a very small group of users. It has no Do
 - **Python 3.11+**
 - **Node.js 18+** and npm
 - **uv** (Python package manager)
-- **Kafka cluster** credentials (e.g., Confluent Cloud)
-- **MIMIC-IV demo SQLite DB** (`mimic_demo.db`)
-- Optional for RAG recommendations: **MongoDB Atlas** + **Gemini API key**
+- **Docker** for local [Redpanda](https://redpanda.com/) on `127.0.0.1:9092`, or a remote Kafka cluster (Confluent Cloud with SASL)
+- **MIMIC-IV demo SQLite DB** (`mimic_demo.db`) — optional if you only use **Synthetic**
+- Optional: **MongoDB Atlas** + **Gemini API key** for RAG
+- Optional: SepsisAgent World Model checkpoints — see `docs/WORLD_MODEL_ARCHITECTURE.md`
 
 ## Setup
 
@@ -46,11 +53,11 @@ uv sync
 Activate the virtual environment:
 
 ```bash
-# Windows PowerShell
-.\.venv\Scripts\Activate.ps1
-
 # macOS/Linux
 source .venv/bin/activate
+
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
 ```
 
 ### 2. Add local data/config files
@@ -59,12 +66,12 @@ Create/populate `_data/` (gitignored):
 
 ```text
 _data/
-  mimic_demo.db       # Required: MIMIC-IV demo SQLite database
-  kafka_config.json   # Required: Kafka credentials
+  mimic_demo.db       # Optional: required for MIMIC replay
+  kafka_config.json   # Required: Kafka connection (see local Redpanda below)
   rag_config.json     # Optional: enables RAG recommendations
 ```
 
-`_data/kafka_config.json`:
+For **Confluent Cloud**, `_data/kafka_config.json` uses SASL_SSL:
 
 ```json
 {
@@ -95,115 +102,169 @@ Environment variables override config files with the `SEPSENSE_` prefix (e.g., `
 
 ### 3. Prepare ML artifacts (if missing)
 
-Train the local model:
-
 ```bash
 python -m ml.training.train_local
 ```
 
-This writes `sepsis_model.pkl`, `imputer.pkl`, `label_encoder.pkl`, and `feature_names.json` to `ml/models/local/`.
+Writes `sepsis_model.pkl`, `imputer.pkl`, `label_encoder.pkl`, and `feature_names.json` to `ml/models/local/` (gitignored).
 
 ### 4. Ingest RAG guidelines (optional)
-
-If `rag_config.json` is configured:
 
 ```bash
 python -m rag.ingest_guidelines
 ```
 
-## Run the application
+## Complete local stack (Redpanda + continuous pipeline)
 
-Run the services in **separate terminals** from the repository root (with the Python env activated).
+End-to-end flow:
 
-### 1. Start backend API (consumer + SSE)
-
-```bash
-uvicorn backend.api.main:app --reload --port 8000
+```text
+Redpanda (:9092)  →  Producer (:9001)  →  Kafka topics  →  Backend (:8000)  →  SSE  →  Frontend (:5173)
+                              ↑                                    ↓
+                        simulation clock              XGBoost + optional World Model
 ```
 
-- API: `http://localhost:8000`
-- Health check: `http://localhost:8000/health`
+Keep **four processes** running (each in its own terminal) for a live, continuous stream:
 
-### 2. Start producer service (simulation clock + Kafka producer)
+| # | Service | Port | Role |
+| --- | --- | --- | --- |
+| 1 | Redpanda (Docker) | 9092 | Message bus |
+| 2 | Producer service | 9001 | Adapters publish events to Kafka |
+| 3 | Backend API | 8000 | Consumes Kafka, ML inference, REST + SSE |
+| 4 | Frontend (Vite) | 5173 | Dashboard |
 
-```bash
-uvicorn producer_service.main:app --reload --port 9001
-```
-
-- Producer service: `http://localhost:9001`
-- Health check: `http://localhost:9001/health`
-
-### 3. Start frontend dashboard
+### 1. Start Redpanda
 
 ```bash
-cd frontend
-npm install
-npm run dev
+docker compose -f docker-compose.kafka.yml up -d
 ```
 
-- Frontend: `http://localhost:5173`
+Create Kafka topics (once):
+
+```bash
+docker compose -f docker-compose.kafka.yml exec redpanda \
+  rpk topic create hospital-admissions patient-labs icu-admissions patient-vitals sepsis-alerts clinical-recommendations
+```
+
+Verify:
+
+```bash
+docker compose -f docker-compose.kafka.yml exec redpanda rpk cluster health
+```
+
+Stop when finished: `docker compose -f docker-compose.kafka.yml down`.
+
+### 2. Point the app at local Kafka
+
+```bash
+cp config/kafka_config.local.PLAINTEXT.example.json _data/kafka_config.json
+```
+
+Uses `127.0.0.1:9092` and `PLAINTEXT` (no SASL).
+
+### 3. Run producer, backend, and frontend
+
+```bash
+source .venv/bin/activate
+
+# Terminal A — producer
+uvicorn producer_service.main:app --host 127.0.0.1 --port 9001
+
+# Terminal B — backend (avoid --reload on macOS with XGBoost + PyTorch)
+./scripts/run-backend.sh
+
+# Terminal C — frontend
+cd frontend && npm install && npm run dev
+```
+
+Health checks:
+
+```bash
+curl http://localhost:9001/health
+curl http://localhost:8000/health
+```
+
+Open [http://localhost:5173](http://localhost:5173).
+
+### 4. Start continuous data (synthetic)
+
+**Data sources → Synthetic Patient Generator → Start**, or:
+
+```bash
+curl -X POST http://localhost:9001/api/plugins/synthetic-generator/start \
+  -H "Content-Type: application/json" \
+  -d '{"start_time":"2110-01-01 00:00:00","tick_minutes":15,"tick_interval":2,"config":{"patient_count":3}}'
+```
+
+Stop:
+
+```bash
+curl -X POST http://localhost:9001/api/plugins/synthetic-generator/stop
+```
+
+### 5. MIMIC replay (optional)
+
+Requires `_data/mimic_demo.db`. Start from UI or:
+
+```bash
+curl -X POST http://localhost:9001/api/plugins/mimic-replay/start \
+  -H "Content-Type: application/json" \
+  -d '{"start_time":"2110-01-01 00:00:00","tick_minutes":15,"tick_interval":2,"config":{"subject_ids":[10000032,10000980]}}'
+```
+
+Only one primary adapter should run at a time.
+
+### 6. World Model (optional)
+
+Copy SepsisAgent checkpoints into `SepsisAgent-main/worldmodel/` or set:
+
+```bash
+export SEPSENSE_WORLDMODEL_DIR="/path/to/worldmodel"
+```
+
+Restart the backend. Without weights, XGBoost streaming still works; GRU simulation is unavailable.
+
+More detail: `docs/LOCAL_DEVELOPMENT.md`, `docs/WORLD_MODEL_ARCHITECTURE.md`.
 
 ## Frontend configuration
 
-Create `frontend/.env` as needed:
+Create `frontend/.env` (gitignored):
 
 ```env
-# Backend API URL (default: http://localhost:8000)
 VITE_API_URL=http://localhost:8000
-
-# true = preloaded demo data, false = live backend stream
 VITE_DEMO_MODE=false
 ```
 
-Restart Vite after changing `.env`.
-
-## Run a simulation
-
-Use the dashboard **Controls** panel, or start via API:
-
-```bash
-curl -X POST http://localhost:9001/start \
-  -H "Content-Type: application/json" \
-  -d '{
-    "subject_ids": [10000032, 10000980],
-    "start_time": "2110-01-01 00:00:00",
-    "tick_minutes": 15,
-    "tick_interval": 2
-  }'
-```
-
-Stop simulation:
-
-```bash
-curl -X POST http://localhost:9001/stop
-```
+Set `VITE_DEMO_MODE=true` for offline UI preview only (no Kafka). Restart Vite after changes.
 
 ## Useful endpoints
 
 | Service | Endpoint | Purpose |
 | --- | --- | --- |
 | Backend | `GET /health` | Backend/consumer status |
-| Backend | `GET /api/simulation/status` | Simulation status (proxied) |
+| Backend | `GET /api/data-sources` | List adapter plugins (proxied) |
+| Backend | `GET /api/patients/{id}/world-model/status` | World Model availability |
 | Backend | `GET /stream/*` | SSE streams for dashboard |
-| Producer | `GET /status` | Producer status |
-| Producer | `POST /start` | Start simulation |
-| Producer | `POST /stop` | Stop simulation |
+| Producer | `GET /api/plugins` | Registered adapters |
+| Producer | `POST /api/plugins/{id}/start` | Start adapter stream |
 
 ## Troubleshooting
 
-- **Kafka config not found**: ensure `_data/kafka_config.json` exists, or set `SEPSENSE_KAFKA_*` env vars.
-- **Producer service unavailable**: start producer on port `9001` before starting simulation from backend/dashboard.
-- **No live data in UI**: set `VITE_DEMO_MODE=false`, confirm backend/producer are running, and check browser console/network.
-- **Missing model artifacts**: run `python -m ml.training.train_local`.
-- **RAG disabled/unavailable**: verify `_data/rag_config.json` or `SEPSENSE_RAG_*`/MongoDB/Gemini settings.
+- **Kafka config not found:** ensure `_data/kafka_config.json` exists or set `SEPSENSE_KAFKA_*` env vars.
+- **Data sources empty / producer offline message:** the UI calls the **backend** on port **8000**; start `./scripts/run-backend.sh` and leave the terminal open.
+- **Backend crashes on startup (macOS):** do not use `--reload`; XGBoost must load before PyTorch (`backend/api/ml_native_init.py`).
+- **No live data in UI:** `VITE_DEMO_MODE=false`, backend + producer + Redpanda running; start an adapter from **Data sources**.
+- **Missing model artifacts:** run `python -m ml.training.train_local`.
+- **World Model unavailable:** add checkpoint files or `SEPSENSE_WORLDMODEL_DIR`.
+- **RAG disabled:** verify `_data/rag_config.json` or `SEPSENSE_RAG_*` settings.
 
 ## Frontend notes
 
-The UI is built with React and Vite. D3 powers the timeline and charts. Styling is plain CSS with tokens, no UI framework, and no external font downloads. It supports light and dark themes via a local toggle.
+React + Vite, D3 charts, plain CSS, light/dark themes.
 
 ## Model details
 
-The classifier uses 23 features: demographics, comorbidities, vital signs, selected labs, SOFA score components and mechanical ventilation. Alerts are grouped into `LOW`, `MEDIUM`, `HIGH` and `CRITICAL` risk levels. Predictions are throttled to reduce alert fatigue, with exceptions for critical events.
+The classifier uses 23 features with `LOW` / `MEDIUM` / `HIGH` / `CRITICAL` alert levels. Predictions are throttled to reduce alert fatigue.
 
 ## Data notice
 

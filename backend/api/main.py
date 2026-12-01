@@ -29,11 +29,15 @@ import anyio._core._eventloop
 import anyio._core._synchronization
 
 from .config import settings
-from .unified_consumer import UnifiedConsumer
+from .ml_native_init import preload_streaming_ml_artifacts
 
-# World Model integration
-from ml.world_model.service import WorldModelService
+# XGBoost must initialize before PyTorch (see ml_native_init.py).
+preload_streaming_ml_artifacts()
+
+from .unified_consumer import UnifiedConsumer
+from .world_model_bridge import StreamingWorldModelBridge
 from .world_model_routes import router as wm_router, set_service as wm_set_service
+from ml.world_model.service import WorldModelService
 
 # Producer service client
 import requests
@@ -50,9 +54,8 @@ logger = logging.getLogger(__name__)
 
 # Global unified consumer instance
 unified_consumer: UnifiedConsumer = None
-
-# Global World Model service instance
 world_model_service: WorldModelService = None
+world_model_bridge: StreamingWorldModelBridge = None
 
 
 # Pydantic model for simulation configuration
@@ -68,7 +71,7 @@ class SimulationConfig(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan - startup and shutdown"""
-    global unified_consumer, world_model_service
+    global unified_consumer, world_model_service, world_model_bridge
     logger.info("Starting Sepsense Backend API (Consumer Service)...")
 
     try:
@@ -82,17 +85,25 @@ async def lifespan(app: FastAPI):
         logger.info(f"🌐 CORS origins: {settings.cors_origins}")
         logger.info(f"🔗 Producer service URL: {PRODUCER_SERVICE_URL}")
 
-        # Initialize World Model service (non-blocking; failures are isolated)
+        world_model_bridge = StreamingWorldModelBridge()
         try:
             world_model_service = WorldModelService()
             await world_model_service.initialize()
             wm_set_service(world_model_service)
+            world_model_bridge.set_service(world_model_service)
+            unified_consumer.attach_world_model_bridge(world_model_bridge)
             if world_model_service.is_available:
-                logger.info("✅ World Model service loaded successfully")
+                logger.info("✅ World Model service loaded and attached to live pipeline")
             else:
-                logger.warning("⚠️  World Model service loaded but models unavailable (check checkpoints)")
+                logger.warning(
+                    "⚠️  World Model code loaded but checkpoints unavailable "
+                    "(set SEPSENSE_WORLDMODEL_DIR or add SepsisAgent-main/worldmodel)"
+                )
         except Exception as wm_exc:
-            logger.warning(f"⚠️  World Model service failed to initialize: {wm_exc}. Continuing without World Model.")
+            logger.warning(
+                "⚠️  World Model service failed to initialize: %s. Continuing without World Model.",
+                wm_exc,
+            )
 
         yield
 
@@ -122,7 +133,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# World Model routes
 app.include_router(wm_router)
 
 
@@ -579,6 +589,70 @@ async def get_simulation_status():
             "status": "unknown",
             "error": str(e)
         }
+
+
+def _producer_request(method: str, path: str, **kwargs):
+    url = f"{PRODUCER_SERVICE_URL}{path}"
+    response = requests.request(method, url, timeout=kwargs.pop("timeout", 10), **kwargs)
+    response.raise_for_status()
+    return response.json()
+
+
+@app.get("/api/data-sources")
+async def list_data_sources():
+    """List registered data source plugins."""
+    try:
+        return _producer_request("GET", "/api/plugins", timeout=5)
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Producer service unavailable")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/data-sources/{plugin_id}/status")
+async def data_source_status(plugin_id: str):
+    try:
+        return _producer_request("GET", f"/api/plugins/{plugin_id}/status", timeout=5)
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Producer service unavailable")
+    except requests.exceptions.HTTPError as e:
+        raise HTTPException(status_code=e.response.status_code, detail=e.response.text)
+
+
+@app.post("/api/data-sources/{plugin_id}/start")
+async def data_source_start(plugin_id: str, request: Request):
+    body = await request.json()
+    try:
+        return _producer_request(
+            "POST", f"/api/plugins/{plugin_id}/start", json=body, timeout=15
+        )
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Producer service unavailable")
+    except requests.exceptions.HTTPError as e:
+        try:
+            detail = e.response.json().get("detail", e.response.text)
+        except Exception:
+            detail = e.response.text
+        raise HTTPException(status_code=e.response.status_code, detail=detail)
+
+
+@app.post("/api/data-sources/{plugin_id}/stop")
+async def data_source_stop(plugin_id: str):
+    try:
+        return _producer_request("POST", f"/api/plugins/{plugin_id}/stop", timeout=10)
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Producer service unavailable")
+
+
+@app.post("/api/data-sources/{plugin_id}/configure")
+async def data_source_configure(plugin_id: str, request: Request):
+    body = await request.json()
+    try:
+        return _producer_request(
+            "POST", f"/api/plugins/{plugin_id}/configure", json=body, timeout=10
+        )
+    except requests.exceptions.ConnectionError:
+        raise HTTPException(status_code=503, detail="Producer service unavailable")
 
 
 if __name__ == "__main__":
