@@ -12,6 +12,7 @@ import {
 import { VitalTrendChart } from './VitalTrendChart';
 import { LocationStrip } from './LocationStrip';
 import WorldModelPanel from '../WorldModel/WorldModelPanel';
+import { ClinicalCopilotPanel } from '../Copilot/ClinicalCopilotPanel';
 import { useRecommendations } from '../../hooks/useRecommendations';
 import '../WorldModel/WorldModelPanel.css';
 import '../WorldModel/TrajectoryChart.css';
@@ -103,10 +104,20 @@ export function PatientMonitorDetail({ patient, endTime, onClose }) {
           >
             World Model
           </button>
+          <button
+            type="button"
+            role="tab"
+            className={detailTab === 'copilot' ? 'active' : ''}
+            onClick={() => setDetailTab('copilot')}
+          >
+            Clinical Copilot
+          </button>
         </div>
 
         {detailTab === 'world-model' ? (
           <WorldModelPanel key={patient.patient?.subject_id} patient={patient} />
+        ) : detailTab === 'copilot' ? (
+          <ClinicalCopilotPanel key={patient.patient?.subject_id} patient={patient} />
         ) : (
           <>
         <LocationStrip location={location} />

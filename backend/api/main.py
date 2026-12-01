@@ -46,7 +46,11 @@ preload_streaming_ml_artifacts()
 from .unified_consumer import UnifiedConsumer
 from .world_model_bridge import StreamingWorldModelBridge
 from .world_model_routes import router as wm_router, set_service as wm_set_service
+from .copilot_bridge import StreamingCopilotBridge
+from .copilot_routes import router as copilot_router, set_copilot_services
 from ml.world_model.service import WorldModelService
+from rag.patient_context import PatientContextEngine
+from rag.clinical_copilot import ClinicalCopilotService
 
 # Producer service client
 import requests
@@ -65,6 +69,9 @@ logger = logging.getLogger(__name__)
 unified_consumer: UnifiedConsumer = None
 world_model_service: WorldModelService = None
 world_model_bridge: StreamingWorldModelBridge = None
+patient_context_engine: PatientContextEngine = None
+clinical_copilot_service: ClinicalCopilotService = None
+copilot_bridge: StreamingCopilotBridge = None
 
 
 # Pydantic model for simulation configuration
@@ -81,6 +88,7 @@ class SimulationConfig(BaseModel):
 async def lifespan(app: FastAPI):
     """Application lifespan - startup and shutdown"""
     global unified_consumer, world_model_service, world_model_bridge
+    global patient_context_engine, clinical_copilot_service, copilot_bridge
     logger.info("Starting Sepsense Backend API (Consumer Service)...")
 
     try:
@@ -113,6 +121,29 @@ async def lifespan(app: FastAPI):
             unified_consumer.broadcast_world_model_update
         )
         unified_consumer.attach_world_model_bridge(world_model_bridge)
+
+        # Initialize Patient-Aware Clinical Copilot (after World Model)
+        try:
+            patient_context_engine = PatientContextEngine()
+            clinical_copilot_service = ClinicalCopilotService(
+                context_engine=patient_context_engine,
+                world_model_service=world_model_service,
+            )
+            set_copilot_services(patient_context_engine, clinical_copilot_service)
+            copilot_bridge = StreamingCopilotBridge(
+                context_engine=patient_context_engine,
+                copilot_service=clinical_copilot_service,
+                broadcast_callback=unified_consumer.broadcast_copilot_update,
+            )
+            unified_consumer.attach_copilot_bridge(copilot_bridge)
+            logger.info(
+                "✅ Clinical Copilot initialized (embeddings=%s, generation=%s)",
+                clinical_copilot_service.is_embeddings_ready,
+                clinical_copilot_service.is_generation_ready,
+            )
+        except Exception as cp_exc:
+            logger.warning("⚠️  Clinical Copilot initialization failed: %s", cp_exc)
+
         asyncio.create_task(unified_consumer.start())
 
         logger.info("✅ Unified Kafka consumer started")
@@ -149,6 +180,7 @@ app.add_middleware(
 )
 
 app.include_router(wm_router)
+app.include_router(copilot_router)
 
 
 @app.get("/")
@@ -189,6 +221,14 @@ async def root():
             "world_model_simulation": "/api/patients/{patient_id}/world-model/simulations/{simulation_id}",
             "world_model_trajectory": "/api/patients/{patient_id}/world-model/trajectory",
             "world_model_compare": "/api/patients/{patient_id}/world-model/simulations/{simulation_id}/compare",
+            # Clinical Copilot endpoints
+            "copilot_status": "/api/patients/{patient_id}/copilot/status",
+            "copilot_context": "/api/patients/{patient_id}/clinical-context",
+            "copilot_assess": "/api/patients/{patient_id}/clinical-assessment",
+            "copilot_recommendations": "/api/patients/{patient_id}/recommendations",
+            "copilot_assessments": "/api/patients/{patient_id}/assessments",
+            "copilot_chat": "/api/patients/{patient_id}/copilot/chat",
+            "stream_clinical_copilot": "/stream/clinical-copilot",
         }
     }
 
@@ -221,6 +261,8 @@ async def health_check():
         "recent_recommendations": len(unified_consumer.recent_recommendations) if unified_consumer else 0,
         "ml_module_stats": unified_consumer.ml_module.get_stats() if (unified_consumer and unified_consumer.ml_module) else {},
         "rag_module_enabled": unified_consumer.rag_module is not None if unified_consumer else False,
+        "copilot_enabled": clinical_copilot_service is not None,
+        "copilot_sse_clients": len(unified_consumer.copilot_sse_queues) if unified_consumer else 0,
         "world_model": wm_stats,
     }
 
@@ -500,6 +542,39 @@ async def stream_world_model(request: Request):
             logger.info("World model SSE stream cancelled")
         finally:
             unified_consumer.unsubscribe_world_model(queue)
+
+    return EventSourceResponse(event_generator())
+
+
+@app.get("/stream/clinical-copilot")
+async def stream_clinical_copilot(request: Request):
+    """SSE endpoint for live patient-aware Clinical Copilot assessment updates"""
+    if not unified_consumer:
+        return {"error": "Consumer not available"}
+
+    queue = unified_consumer.subscribe_copilot()
+
+    async def event_generator():
+        try:
+            yield {
+                "event": "connected",
+                "data": json.dumps({"message": "Connected to clinical copilot stream"})
+            }
+
+            while True:
+                if await request.is_disconnected():
+                    break
+
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=30.0)
+                    yield {"event": "copilot-assessment", "data": json.dumps(event)}
+                except asyncio.TimeoutError:
+                    yield {"comment": "keepalive"}
+
+        except asyncio.CancelledError:
+            logger.info("Clinical copilot SSE stream cancelled")
+        finally:
+            unified_consumer.unsubscribe_copilot(queue)
 
     return EventSourceResponse(event_generator())
 

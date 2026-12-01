@@ -86,6 +86,7 @@ class UnifiedConsumer:
         self.sepsis_sse_queues: Set[asyncio.Queue] = set()
         self.recommendation_sse_queues: Set[asyncio.Queue] = set()
         self.world_model_sse_queues: Set[asyncio.Queue] = set()
+        self.copilot_sse_queues: Set[asyncio.Queue] = set()
 
         # Initialize ML prediction module (optional - won't break if it fails)
         self.ml_module = None
@@ -128,6 +129,7 @@ class UnifiedConsumer:
             logger.info("UnifiedConsumer initialized WITHOUT ML prediction module")
 
         self.world_model_bridge = None
+        self.copilot_bridge = None
 
         # Initialize RAG module (optional - won't break if it fails)
         self.rag_module = None
@@ -277,6 +279,11 @@ class UnifiedConsumer:
                 self.world_model_bridge.on_admission(event_data)
             except Exception as wm_exc:
                 logger.debug("World Model bridge admission error: %s", wm_exc)
+        if self.copilot_bridge:
+            try:
+                self.copilot_bridge.on_admission(event_data)
+            except Exception as cp_exc:
+                logger.debug("Copilot bridge admission error: %s", cp_exc)
 
     async def _handle_lab(self, event_data: dict):
         """Handle lab event"""
@@ -297,6 +304,11 @@ class UnifiedConsumer:
                 self.world_model_bridge.on_lab(event_data)
             except Exception as wm_exc:
                 logger.debug("World Model bridge lab error: %s", wm_exc)
+        if self.copilot_bridge:
+            try:
+                self.copilot_bridge.on_lab(event_data)
+            except Exception as cp_exc:
+                logger.debug("Copilot bridge lab error: %s", cp_exc)
 
     async def _handle_icu(self, event_data: dict):
         """Handle ICU admission event"""
@@ -309,6 +321,11 @@ class UnifiedConsumer:
 
         if self.ml_module:
             asyncio.create_task(self._run_ml_icu(event_data))
+        if self.copilot_bridge:
+            try:
+                self.copilot_bridge.on_icu(event_data)
+            except Exception as cp_exc:
+                logger.debug("Copilot bridge ICU error: %s", cp_exc)
 
     async def _run_ml_admission(self, event_data: dict) -> None:
         if not self.ml_module:
@@ -367,10 +384,19 @@ class UnifiedConsumer:
                 self.world_model_bridge.on_vitals(event_data)
             except Exception as wm_exc:
                 logger.debug("World Model bridge vitals error: %s", wm_exc)
+        if self.copilot_bridge:
+            try:
+                self.copilot_bridge.on_vitals(event_data)
+            except Exception as cp_exc:
+                logger.debug("Copilot bridge vitals error: %s", cp_exc)
 
     def attach_world_model_bridge(self, bridge) -> None:
         """Attach live-event bridge (isolated from Kafka/SSE on failure)."""
         self.world_model_bridge = bridge
+
+    def attach_copilot_bridge(self, bridge) -> None:
+        """Attach patient-aware Clinical Copilot bridge."""
+        self.copilot_bridge = bridge
 
     async def _handle_sepsis_alert(self, event_data: dict):
         """Handle sepsis alert event from ML module"""
@@ -392,6 +418,11 @@ class UnifiedConsumer:
 
         if self.rag_module:
             asyncio.create_task(self._run_rag_on_alert(event_data))
+        if self.copilot_bridge:
+            try:
+                self.copilot_bridge.on_sepsis_alert(event_data)
+            except Exception as cp_exc:
+                logger.debug("Copilot bridge sepsis alert error: %s", cp_exc)
 
     async def _run_rag_on_alert(self, event_data: dict) -> None:
         if not self.rag_module:
@@ -498,9 +529,28 @@ class UnifiedConsumer:
         self.world_model_sse_queues.discard(queue)
         logger.info(f"SSE client unsubscribed from world model. Total: {len(self.world_model_sse_queues)}")
 
+    def subscribe_copilot(self) -> asyncio.Queue:
+        queue = asyncio.Queue(maxsize=50)
+        self.copilot_sse_queues.add(queue)
+        logger.info(f"SSE client subscribed to clinical copilot. Total: {len(self.copilot_sse_queues)}")
+        return queue
+
+    def unsubscribe_copilot(self, queue: asyncio.Queue):
+        self.copilot_sse_queues.discard(queue)
+        logger.info(f"SSE client unsubscribed from clinical copilot. Total: {len(self.copilot_sse_queues)}")
+
     async def broadcast_world_model_update(self, event_dict: dict):
         """Broadcast a world model prediction update to SSE clients."""
         await self._broadcast(event_dict, self.world_model_sse_queues)
+        if self.copilot_bridge:
+            try:
+                self.copilot_bridge.on_world_model_update(event_dict)
+            except Exception as cp_exc:
+                logger.debug("Copilot bridge world model error: %s", cp_exc)
+
+    async def broadcast_copilot_update(self, event_dict: dict):
+        """Broadcast a Clinical Copilot assessment update to SSE clients."""
+        await self._broadcast(event_dict, self.copilot_sse_queues)
 
     # Getter methods for recent data
     def get_recent_admissions(self) -> List[dict]:
@@ -534,6 +584,10 @@ class UnifiedConsumer:
         if self.rag_module:
             self.rag_module.flush()
 
+        # Stop Copilot bridge
+        if self.copilot_bridge:
+            self.copilot_bridge.stop()
+
         if self.consumer:
             await asyncio.to_thread(self.consumer.close)
 
@@ -545,5 +599,6 @@ class UnifiedConsumer:
         self.sepsis_sse_queues.clear()
         self.recommendation_sse_queues.clear()
         self.world_model_sse_queues.clear()
+        self.copilot_sse_queues.clear()
 
         logger.info("Unified Kafka consumer stopped")
