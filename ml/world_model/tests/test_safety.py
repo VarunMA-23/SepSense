@@ -87,15 +87,15 @@ class TestSimulationRequestValidation:
             )
 
     def test_empty_observation_history_raises(self):
-        from pydantic import ValidationError
-        with pytest.raises(ValidationError):
-            SimulationRequest(
-                patient_id="pt1",
-                static_features=_static(),
-                observation_history=[],  # empty — min_length=1
-                scenarios=[_scenario()],
-                horizon_steps=4,
-            )
+        req = SimulationRequest(
+            patient_id="pt1",
+            static_features=_static(),
+            observation_history=[],
+            scenarios=[_scenario()],
+            horizon_steps=4,
+        )
+        with pytest.raises(SafetyViolation, match="observation_history is empty"):
+            validate_simulation_request(req)
 
     def test_no_baseline_scenario_warns(self):
         req = SimulationRequest(
