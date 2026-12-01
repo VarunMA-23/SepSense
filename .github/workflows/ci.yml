@@ -29,11 +29,15 @@ jobs:
         run: uv python install 3.12
 
       - name: Sync dependencies
-        run: uv sync --frozen --dev
+        run: uv sync --frozen --dev --python 3.12
+
+      - name: Verify Python version
+        run: uv run python -c "import sys; assert sys.version_info[:2] == (3, 12), sys.version"
 
       - name: Pytest
         env:
           SEPSENSE_RAG_ENABLED: "false"
+          UV_PYTHON: "3.12"
         run: uv run pytest tests/ ml/world_model/tests/ -q --tb=short
 
   frontend:
