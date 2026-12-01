@@ -1,5 +1,6 @@
 # Sepsense
 
+
 Sepsense is a lightweight real-time sepsis monitoring prototype. It replays MIMIC-IV style clinical events, scores sepsis risk as data arrives, and presents an interactive patient timeline in React.
 
 This is a local prototype intended for a very small group of users. It has no Docker or cloud deployment configuration beyond optional local Redpanda for Kafka.
