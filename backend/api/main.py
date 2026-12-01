@@ -8,8 +8,17 @@ hospital admission monitoring.
 import sys
 from pathlib import Path
 
-# Add parent directory to Python path so Sepsense package can be imported
-sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
+# Repo root (backend/api/main.py -> SepSense/)
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(_REPO_ROOT))
+
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(_REPO_ROOT / ".env.local")
+    load_dotenv(_REPO_ROOT / ".env")
+except ImportError:
+    pass
 
 import asyncio
 import json
@@ -75,38 +84,41 @@ async def lifespan(app: FastAPI):
     logger.info("Starting Sepsense Backend API (Consumer Service)...")
 
     try:
-        # Initialize single unified Kafka consumer for all topics
-        logger.info("Initializing unified Kafka consumer...")
-        unified_consumer = UnifiedConsumer(settings)
-        asyncio.create_task(unified_consumer.start())
-
-        logger.info("✅ Unified Kafka consumer started")
-        logger.info(f"📡 Listening to topics: {settings.kafka_topic}, patient-labs, icu-admissions, patient-vitals")
-        logger.info(f"🌐 CORS origins: {settings.cors_origins}")
-        logger.info(f"🔗 Producer service URL: {PRODUCER_SERVICE_URL}")
-
+        # Load World Model before RAG (MiniLM on MPS). Initializing both in the
+        # opposite order can hang PyTorch on macOS during GRU checkpoint load.
+        logger.info("Initializing World Model service...")
+        world_model_service = WorldModelService()
         world_model_bridge = StreamingWorldModelBridge()
         try:
-            world_model_service = WorldModelService()
             await world_model_service.initialize()
             wm_set_service(world_model_service)
             world_model_bridge.set_service(world_model_service)
-            world_model_bridge.set_broadcast_callback(
-                unified_consumer.broadcast_world_model_update
-            )
-            unified_consumer.attach_world_model_bridge(world_model_bridge)
             if world_model_service.is_available:
-                logger.info("✅ World Model service loaded and attached to live pipeline")
+                logger.info("✅ World Model checkpoints loaded")
             else:
                 logger.warning(
                     "⚠️  World Model code loaded but checkpoints unavailable "
                     "(set SEPSENSE_WORLDMODEL_DIR or add SepsisAgent-main/worldmodel)"
                 )
         except Exception as wm_exc:
+            wm_set_service(world_model_service)
             logger.warning(
                 "⚠️  World Model service failed to initialize: %s. Continuing without World Model.",
                 wm_exc,
             )
+
+        logger.info("Initializing unified Kafka consumer...")
+        unified_consumer = UnifiedConsumer(settings)
+        world_model_bridge.set_broadcast_callback(
+            unified_consumer.broadcast_world_model_update
+        )
+        unified_consumer.attach_world_model_bridge(world_model_bridge)
+        asyncio.create_task(unified_consumer.start())
+
+        logger.info("✅ Unified Kafka consumer started")
+        logger.info(f"📡 Listening to topics: {settings.kafka_topic}, patient-labs, icu-admissions, patient-vitals")
+        logger.info(f"🌐 CORS origins: {settings.cors_origins}")
+        logger.info(f"🔗 Producer service URL: {PRODUCER_SERVICE_URL}")
 
         yield
 

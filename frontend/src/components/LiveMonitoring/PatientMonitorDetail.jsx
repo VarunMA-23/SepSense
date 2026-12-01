@@ -4,12 +4,15 @@ import {
   formatClinicalTime,
   getLatestRisk,
   latestLabByTest,
+  patientChartEndTime,
+  patientLastEventTime,
   resolvePatientLocation,
   VITAL_CHANNELS,
 } from '../../utils/clinicalMonitoring';
 import { VitalTrendChart } from './VitalTrendChart';
 import { LocationStrip } from './LocationStrip';
 import WorldModelPanel from '../WorldModel/WorldModelPanel';
+import { useRecommendations } from '../../hooks/useRecommendations';
 import '../WorldModel/WorldModelPanel.css';
 import '../WorldModel/TrajectoryChart.css';
 import '../WorldModel/WorldModelStyles.css';
@@ -24,6 +27,9 @@ const WINDOW_OPTIONS = [
 export function PatientMonitorDetail({ patient, endTime, onClose }) {
   const [chartWindow, setChartWindow] = useState(180);
   const [detailTab, setDetailTab] = useState('monitoring');
+  const { getRecommendationForAlert, isConnected: recStreamConnected } = useRecommendations();
+  const chartEnd =
+    patientChartEndTime(patient, endTime) || patientLastEventTime(patient) || endTime;
   const vitals = buildVitalSeries(patient.chartevents);
   const risk = getLatestRisk(patient.sepsisAlerts);
   const location = resolvePatientLocation(patient);
@@ -116,6 +122,48 @@ export function PatientMonitorDetail({ patient, endTime, onClose }) {
           <p className="pmd-risk none">No sepsis alerts received for this patient.</p>
         )}
 
+        {risk ? (
+          <section className="pmd-rag" aria-label="Clinical recommendations">
+            <h3>Guideline recommendations (RAG)</h3>
+            {!recStreamConnected ? (
+              <p className="empty-hint">
+                Recommendation stream offline — enable RAG on the backend and open this panel.
+              </p>
+            ) : null}
+            {(() => {
+              const rec = getRecommendationForAlert(patient.patient.subject_id, risk.time);
+              if (!rec) {
+                return (
+                  <p className="empty-hint">
+                    No recommendation yet for the latest alert (threshold ≥ 0.5, after ingest +
+                    index).
+                  </p>
+                );
+              }
+              return (
+                <div className="pmd-rag-body">
+                  <p>{rec.clinical_rationale}</p>
+                  <ul>
+                    {rec.immediate_actions?.map((a) => (
+                      <li key={`${a.action}-${a.timing}`}>
+                        <strong>{a.priority}</strong> {a.action} — {a.timing}
+                      </li>
+                    ))}
+                  </ul>
+                  {rec.evidence_sources?.length ? (
+                    <p className="pmd-rag-sources">
+                      Sources:{' '}
+                      {rec.evidence_sources
+                        .map((s) => `${s.source_file} p.${s.page_number}`)
+                        .join('; ')}
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })()}
+          </section>
+        ) : null}
+
         <div className="pmd-window-picker">
           <span>Trend window</span>
           {WINDOW_OPTIONS.map((opt) => (
@@ -138,7 +186,7 @@ export function PatientMonitorDetail({ patient, endTime, onClose }) {
               unit={ch.unit}
               points={vitals[ch.key].points}
               windowMinutes={chartWindow}
-              endTime={endTime}
+              endTime={null}
               height={140}
             />
           ))}

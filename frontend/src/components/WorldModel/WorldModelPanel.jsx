@@ -13,6 +13,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
+import { VITAL_CHANNELS } from '../../utils/clinicalMonitoring';
 import { useWorldModel } from '../../hooks/useWorldModel';
 import { TrajectoryChart } from './TrajectoryChart';
 import { DeteriorationSignals } from './DeteriorationSignals';
@@ -49,8 +50,15 @@ function buildObservationHistory(patient) {
     'glascow coma scale total':                'gcs_total',
   };
 
-  Object.values(patient.chartevents || {}).forEach((ce) => {
-    const featureName = LABEL_MAP[(ce.label || '').toLowerCase()];
+  const itemIdToKey = new Map();
+  VITAL_CHANNELS.forEach((ch) => {
+    ch.itemIds.forEach((id) => itemIdToKey.set(Number(id), ch.key));
+  });
+
+  Object.entries(patient.chartevents || {}).forEach(([itemid, ce]) => {
+    const featureName =
+      itemIdToKey.get(Number(itemid))
+      || LABEL_MAP[(ce.label || '').toLowerCase()];
     if (!featureName) return;
     (ce.values || []).forEach(({ time, value_numeric }) => {
       if (value_numeric == null || !time) return;
@@ -90,10 +98,13 @@ function buildObservationHistory(patient) {
 }
 
 function buildStaticFeatures(patient) {
+  const ctx = patient?.admissions?.[patient.admissions.length - 1]?.clinical_context
+    || patient?.labs?.[0]?.clinical_context
+    || null;
   return {
-    age:    patient?.patient?.age    ?? null,
-    gender: patient?.patient?.gender ?? null,
-    charlson_comorbidity_index: null,  // not available in SepSense streaming
+    age:    patient?.patient?.age ?? ctx?.age ?? null,
+    gender: patient?.patient?.gender ?? ctx?.gender ?? null,
+    charlson_comorbidity_index: null,
   };
 }
 
@@ -105,13 +116,19 @@ export default function WorldModelPanel({ patient, onClose }) {
   const patientId = patient?.patient?.subject_id;
 
   const {
-    status, simulation, liveUpdate, loading, error,
+    status, simulation, loading, error,
     fetchStatus, runSimulation,
   } = useWorldModel(patientId);
 
   const [horizonSteps, setHorizonSteps]   = useState(6);
   const [activeScenario, setActiveScenario] = useState('baseline');
   const [hasRun, setHasRun]               = useState(false);
+  const [localMessage, setLocalMessage]   = useState('');
+
+  useEffect(() => {
+    setHasRun(false);
+    setLocalMessage('');
+  }, [patientId]);
 
   useEffect(() => {
     if (!patientId) return undefined;
@@ -121,15 +138,39 @@ export default function WorldModelPanel({ patient, onClose }) {
   }, [patientId, fetchStatus]);
 
   const handleRunSimulation = useCallback(async () => {
+    setLocalMessage('');
     const obsHistory  = buildObservationHistory(patient);
     const staticFeats = buildStaticFeatures(patient);
-    await runSimulation({
-      observationHistory: obsHistory,
+    const serverObs = status?.observation_count ?? 0;
+    const observationHistory =
+      serverObs > 0 ? [] : obsHistory;
+
+    if (!obsHistory.length && serverObs === 0) {
+      setLocalMessage(
+        'No vitals or labs for this patient yet. Start a data source (e.g. Synthetic Generator), '
+        + 'wait until vitals appear on the live monitor, then run again.'
+      );
+      setHasRun(false);
+      return;
+    }
+
+    const result = await runSimulation({
+      observationHistory,
       staticFeatures:     staticFeats,
       horizonSteps,
     });
-    setHasRun(true);
-  }, [patient, horizonSteps, runSimulation]);
+    if (result?.trajectories?.length) {
+      setHasRun(true);
+    } else if (result) {
+      setLocalMessage('Simulation finished but returned no trajectories.');
+    }
+  }, [patient, horizonSteps, runSimulation, status?.observation_count]);
+
+  useEffect(() => {
+    if (simulation?.trajectories?.length) {
+      setHasRun(true);
+    }
+  }, [simulation]);
 
   // -------------------------------------------------------------------------
   // Derived data
@@ -207,11 +248,6 @@ export default function WorldModelPanel({ patient, onClose }) {
       )}
 
       {/* Live update indicator */}
-      {liveUpdate && (
-        <div className="wm-live-badge" title={`Last live update: ${liveUpdate.simulation_id}`}>
-          ● Live
-        </div>
-      )}
 
       {/* Controls */}
       <SimulationControls
@@ -226,6 +262,12 @@ export default function WorldModelPanel({ patient, onClose }) {
       />
 
       {/* Error */}
+      {localMessage && (
+        <div className="wm-error wm-hint" role="status">
+          {localMessage}
+        </div>
+      )}
+
       {error && (
         <div className="wm-error" role="alert">
           <strong>Error:</strong> {error}
@@ -297,13 +339,26 @@ export default function WorldModelPanel({ patient, onClose }) {
       )}
 
       {/* Empty state */}
-      {!hasRun && !loading && !error && (
+      {!hasRun && !loading && !error && !localMessage && (
         <div className="wm-empty">
           <p>Run a simulation to see predicted future trajectories for this patient.</p>
           <p className="wm-empty__sub">
-            Requires at least one recent vital-sign observation.
+            Requires at least one vital or lab on this patient (from live streams or ingested
+            on the backend). Observations in panel:{' '}
+            {buildObservationHistory(patient).length}
+            {status?.observation_count != null
+              ? ` · server history: ${status.observation_count}`
+              : ''}
+            .
           </p>
         </div>
+      )}
+
+      {hasRun && !loading && trajectories.length > 0 && (
+        <p className="wm-empty__sub" style={{ marginTop: '0.5rem' }}>
+          Charts use MAP and HR when present; lactate and SpO₂ appear only if those vitals or labs
+          were in the stream.
+        </p>
       )}
     </div>
   );

@@ -122,7 +122,10 @@ class SimulationRequest(BaseModel):
 
     patient_id: str
     static_features: StaticFeatures
-    observation_history: List[ClinicalObservation] = Field(min_length=1)
+    observation_history: List[ClinicalObservation] = Field(
+        default_factory=list,
+        description="Optional; if empty the service uses ingested live observations for this patient.",
+    )
     scenarios: List[InterventionScenario] = Field(
         default_factory=lambda: [
             InterventionScenario(name="baseline", vasopressor_level=0, iv_fluid_level=0),

@@ -12,42 +12,31 @@ export const useRecommendations = () => {
 
     let active = true;
 
-    fetch(apiUrl('/api/clinical-recommendations'))
-      .then((response) => response.json())
-      .then((data) => {
-        if (active) setRecommendations(data);
-      })
-      .catch((err) => {
-        if (active) setError(err);
-      });
-
-    const eventSource = new EventSource(apiUrl('/stream/clinical-recommendations'));
-
-    eventSource.addEventListener('connected', () => {
-      if (!active) return;
-      setIsConnected(true);
-      setError(null);
-    });
-
-    eventSource.addEventListener('recommendation', (event) => {
-      if (!active) return;
-      try {
-        const recommendation = JSON.parse(event.data);
-        setRecommendations((current) => [recommendation, ...current]);
-      } catch (err) {
-        setError(err);
-      }
-    });
-
-    eventSource.onerror = (err) => {
-      if (!active) return;
-      setIsConnected(false);
-      setError(err);
+    const refresh = () => {
+      fetch(apiUrl('/api/clinical-recommendations'))
+        .then((response) => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return response.json();
+        })
+        .then((data) => {
+          if (!active) return;
+          setRecommendations(data);
+          setIsConnected(true);
+          setError(null);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setIsConnected(false);
+          setError(err);
+        });
     };
+
+    refresh();
+    const interval = setInterval(refresh, 10_000);
 
     return () => {
       active = false;
-      eventSource.close();
+      clearInterval(interval);
     };
   }, []);
 

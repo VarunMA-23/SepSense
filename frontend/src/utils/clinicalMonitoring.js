@@ -208,10 +208,34 @@ export function provenanceLabel(dataClass) {
   return dataClass.toUpperCase();
 }
 
+/** Parse MIMIC/simulation timestamps (`2110-01-01 10:00:00` or ISO). */
+export function parseClinicalTime(value) {
+  if (value == null || value === '') return NaN;
+  if (value instanceof Date) return value.getTime();
+  const s = String(value).trim();
+  const normalized = s.includes('T') ? s : s.replace(' ', 'T');
+  const t = Date.parse(normalized);
+  return Number.isNaN(t) ? NaN : t;
+}
+
+/**
+ * Right edge of vital charts: newest simulation clock or newest streamed event.
+ * Using only the clock drops points when event_time is slightly ahead of /clock/status.
+ */
+export function resolveChartEndTime(simulationClock, latestClinicalTime) {
+  const clockMs = parseClinicalTime(simulationClock);
+  const latestMs = parseClinicalTime(latestClinicalTime);
+  if (Number.isNaN(clockMs) && Number.isNaN(latestMs)) return null;
+  if (Number.isNaN(clockMs)) return latestClinicalTime;
+  if (Number.isNaN(latestMs)) return simulationClock;
+  return clockMs >= latestMs ? simulationClock : latestClinicalTime;
+}
+
 export function formatClinicalTime(iso) {
   if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+  const t = parseClinicalTime(iso);
+  if (Number.isNaN(t)) return String(iso);
+  const d = new Date(t);
   return d.toLocaleString(undefined, {
     month: 'short',
     day: '2-digit',
@@ -233,15 +257,70 @@ export function patientLastEventTime(patient) {
     block.values?.forEach((v) => times.push(v.time));
   });
   if (!times.length) return null;
-  return times.reduce((max, t) => (new Date(t) > new Date(max) ? t : max));
+  return times.reduce((max, t) =>
+    parseClinicalTime(t) > parseClinicalTime(max) ? t : max
+  );
+}
+
+export function patientLastVitalTime(patient) {
+  const times = [];
+  Object.values(patient.chartevents || {}).forEach((block) => {
+    block.values?.forEach((v) => {
+      if (v?.time) times.push(v.time);
+    });
+  });
+  if (!times.length) return null;
+  return times.reduce((max, t) =>
+    (parseClinicalTime(t) > parseClinicalTime(max) ? t : max)
+  );
+}
+
+/** Chart window anchor — vitals only (alerts must not stretch the window past vital points). */
+export function patientVitalChartEndTime(patient, simulationClock) {
+  const vitalLatest = patientLastVitalTime(patient);
+  if (!vitalLatest) {
+    return resolveChartEndTime(simulationClock, patientLastEventTime(patient));
+  }
+  const merged = resolveChartEndTime(simulationClock, vitalLatest);
+  const clockMs = parseClinicalTime(simulationClock);
+  const vitalMs = parseClinicalTime(vitalLatest);
+  // Simulation clock can run ahead of Kafka/SSE; keep vitals visible until stream catches up.
+  if (!Number.isNaN(clockMs) && !Number.isNaN(vitalMs) && clockMs - vitalMs > 15 * 60 * 1000) {
+    return vitalLatest;
+  }
+  return merged || vitalLatest;
+}
+
+export function patientChartEndTime(patient, simulationClock) {
+  return patientVitalChartEndTime(patient, simulationClock);
+}
+
+function latestPointTimeMs(points) {
+  return points.reduce((max, p) => {
+    const t = parseClinicalTime(p.time);
+    if (Number.isNaN(t)) return max;
+    return Number.isNaN(max) ? t : Math.max(max, t);
+  }, NaN);
 }
 
 export function filterPointsInWindow(points, windowMs, endTime) {
   if (!points?.length) return [];
-  const end = endTime ? new Date(endTime).getTime() : Date.now();
+
+  const sorted = [...points]
+    .filter((p) => p.value != null && !Number.isNaN(parseClinicalTime(p.time)))
+    .sort((a, b) => parseClinicalTime(a.time) - parseClinicalTime(b.time));
+  if (!sorted.length) return [];
+
+  const latest = latestPointTimeMs(sorted);
+  const clockEnd = endTime ? parseClinicalTime(endTime) : NaN;
+  // Anchor on the series itself so charts move with streamed vitals (sim year ~2110).
+  let end = latest;
+  if (!Number.isNaN(clockEnd)) {
+    end = Math.max(end, clockEnd);
+  }
   const start = end - windowMs;
-  return points.filter((p) => {
-    const t = new Date(p.time).getTime();
+  return sorted.filter((p) => {
+    const t = parseClinicalTime(p.time);
     return t >= start && t <= end;
   });
 }

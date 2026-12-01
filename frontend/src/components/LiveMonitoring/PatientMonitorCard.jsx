@@ -4,7 +4,10 @@ import {
   getLatestRisk,
   isElevatedRisk,
   latestLabByTest,
+  parseClinicalTime,
+  patientChartEndTime,
   patientLastEventTime,
+  patientLastVitalTime,
   resolvePatientLocation,
 } from '../../utils/clinicalMonitoring';
 import { VitalTrendChart } from './VitalTrendChart';
@@ -12,7 +15,8 @@ import { LocationStrip } from './LocationStrip';
 
 const DISPLAY_VITALS = ['heart_rate', 'sbp', 'dbp', 'spo2', 'resp_rate', 'temperature', 'gcs'];
 const CHART_KEYS = ['heart_rate', 'map', 'spo2'];
-const STALE_MS = 45 * 60 * 1000;
+/** Stale relative to latest vital + simulation clock (15 min tick stream). */
+const STALE_MS = 20 * 60 * 1000;
 
 function VitalTile({ channel, now }) {
   if (!channel?.latest) {
@@ -53,7 +57,11 @@ export function PatientMonitorCard({
   const risk = getLatestRisk(patient.sepsisAlerts);
   const labs = latestLabByTest(patient.labs).slice(0, 4);
   const lastEvt = patientLastEventTime(patient);
-  const now = endTime ? new Date(endTime).getTime() : Date.now();
+  const vitalLatest = patientLastVitalTime(patient);
+  const chartEnd =
+    patientChartEndTime(patient, endTime) || vitalLatest || patientLastEventTime(patient) || endTime;
+  const freshnessAnchor = parseClinicalTime(vitalLatest || chartEnd);
+  const nowMs = Number.isNaN(freshnessAnchor) ? Date.now() : freshnessAnchor;
 
   return (
     <article
@@ -91,7 +99,7 @@ export function PatientMonitorCard({
 
       <div className="vital-grid">
         {DISPLAY_VITALS.map((key) => (
-          <VitalTile key={key} channel={vitals[key]} now={now} />
+          <VitalTile key={key} channel={vitals[key]} now={nowMs} />
         ))}
       </div>
 
@@ -101,12 +109,12 @@ export function PatientMonitorCard({
           if (!ch?.points?.length) return null;
           return (
             <VitalTrendChart
-              key={key}
+              key={`${key}-${ch.points.length}-${ch.points[ch.points.length - 1]?.time}`}
               title={ch.short}
               unit={ch.unit}
               points={ch.points}
               windowMinutes={windowMinutes}
-              endTime={endTime}
+              endTime={null}
               height={110}
             />
           );

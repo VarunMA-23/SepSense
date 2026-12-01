@@ -1,0 +1,15 @@
+{
+  "gemini_api_key": "",
+  "rag_enabled": true,
+  "rag_probability_threshold": 0.5,
+  "chroma_persist_directory": "_data/chroma_db",
+  "chroma_collection_name": "sepsis_guidelines_minilm",
+  "embedding_provider": "local",
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "embedding_dimension": 384,
+  "generation_model": "gemini-3.1-flash-lite",
+  "chunk_size": 700,
+  "chunk_overlap": 140,
+  "retrieval_top_k": 5,
+  "retrieval_score_threshold": 0.7
+}

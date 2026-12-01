@@ -8,9 +8,11 @@ from multiple simultaneous connections.
 import asyncio
 import json
 import logging
+import os
+import time
 from collections import deque
 from typing import List, Set, Dict
-from confluent_kafka import Consumer, KafkaError, KafkaException
+from confluent_kafka import Consumer, KafkaError, KafkaException, TopicPartition
 from .config import Settings
 from .models import AdmissionEvent, LabEvent, ICUAdmissionEvent, CharteventEvent, SepsisAlert, ClinicalRecommendation
 from ml.streaming.ml_prediction_module import MLPredictionModule
@@ -129,33 +131,66 @@ class UnifiedConsumer:
 
         # Initialize RAG module (optional - won't break if it fails)
         self.rag_module = None
-        if settings.rag_enabled and settings.gemini_api_key and settings.mongodb_connection_string:
+        if settings.rag_enabled and settings.gemini_api_key:
             try:
                 self.rag_module = RAGModule(
                     kafka_config=kafka_config,
-                    mongodb_uri=settings.mongodb_connection_string,
-                    mongodb_username=settings.mongodb_username,
-                    mongodb_password=settings.mongodb_password,
                     gemini_api_key=settings.gemini_api_key,
-                    mongodb_database=settings.mongodb_database,
-                    mongodb_collection=settings.mongodb_collection,
-                    probability_threshold=settings.rag_probability_threshold
+                    probability_threshold=settings.rag_probability_threshold,
+                    chroma_persist_directory=settings.chroma_persist_directory,
+                    chroma_collection_name=settings.chroma_collection_name,
+                    embedding_model=settings.embedding_model,
+                    embedding_dimension=settings.embedding_dimension,
+                    generation_model=settings.generation_model,
+                    retrieval_top_k=settings.retrieval_top_k,
+                    retrieval_score_threshold=settings.retrieval_score_threshold,
                 )
                 logger.info("✅ UnifiedConsumer initialized with RAG module")
             except Exception as e:
                 logger.warning(f"⚠️  RAG module initialization failed: {e}. Continuing without RAG recommendations.")
         else:
-            logger.info("RAG module disabled (check rag_enabled, gemini_api_key, mongodb_connection_string in config)")
+            logger.info("RAG module disabled (set rag_enabled and GEMINI_API_KEY / gemini in rag_config)")
 
     @staticmethod
     def _load_kafka_config_dict():
         return {}
 
+    @staticmethod
+    def _kafka_live_only_enabled() -> bool:
+        flag = os.environ.get("SEPSENSE_KAFKA_LIVE_ONLY", "").strip().lower()
+        return flag in ("1", "true", "yes")
+
+    def _kafka_on_assign(self, consumer, partitions):
+        """Rebalance hook: jump to topic tail when live-only (avoids hours of backlog)."""
+        if self._kafka_live_only_enabled() and partitions:
+            for tp in partitions:
+                try:
+                    low, high = consumer.get_watermark_offsets(tp, timeout=5.0)
+                    tp.offset = high
+                    logger.info(
+                        "Kafka live-only: assign %s[%s] at end offset %s (~%s msgs behind low)",
+                        tp.topic,
+                        tp.partition,
+                        high,
+                        max(0, high - low),
+                    )
+                except Exception as exc:
+                    logger.warning("Kafka live-only: watermark for %s failed: %s", tp, exc)
+        consumer.assign(partitions)
+
+    @staticmethod
+    def _kafka_on_revoke(_consumer, _partitions):
+        pass
+
     async def start(self):
         """Start the Kafka consumer"""
         try:
             self.consumer = Consumer(self.consumer_config)
-            self.consumer.subscribe(self.topics)
+            self.consumer.subscribe(
+                self.topics,
+                on_assign=self._kafka_on_assign,
+                on_revoke=self._kafka_on_revoke,
+            )
             self.running = True
 
             logger.info(f"Unified Kafka consumer started. Topics: {self.topics}")
@@ -169,6 +204,8 @@ class UnifiedConsumer:
     async def _consume_loop(self):
         """Main consumption loop"""
         logger.info("Starting unified Kafka consumption loop")
+        if self._kafka_live_only_enabled():
+            logger.info("Kafka live-only: enabled (tail on partition assign)")
 
         while self.running:
             try:
@@ -233,9 +270,8 @@ class UnifiedConsumer:
 
         await self._broadcast(admission.model_dump(), self.admission_sse_queues)
 
-        # Trigger ML module
         if self.ml_module:
-            await self.ml_module.on_admission(event_data)
+            asyncio.create_task(self._run_ml_admission(event_data))
         if self.world_model_bridge:
             try:
                 self.world_model_bridge.on_admission(event_data)
@@ -254,9 +290,8 @@ class UnifiedConsumer:
 
         await self._broadcast(lab.model_dump(), self.lab_sse_queues)
 
-        # Trigger ML module
         if self.ml_module:
-            await self.ml_module.on_lab(event_data)
+            asyncio.create_task(self._run_ml_lab(event_data))
         if self.world_model_bridge:
             try:
                 self.world_model_bridge.on_lab(event_data)
@@ -272,9 +307,40 @@ class UnifiedConsumer:
 
         await self._broadcast(icu.model_dump(), self.icu_sse_queues)
 
-        # Trigger ML module
         if self.ml_module:
+            asyncio.create_task(self._run_ml_icu(event_data))
+
+    async def _run_ml_admission(self, event_data: dict) -> None:
+        if not self.ml_module:
+            return
+        try:
+            await self.ml_module.on_admission(event_data)
+        except Exception as exc:
+            logger.error("ML on_admission failed: %s", exc, exc_info=True)
+
+    async def _run_ml_lab(self, event_data: dict) -> None:
+        if not self.ml_module:
+            return
+        try:
+            await self.ml_module.on_lab(event_data)
+        except Exception as exc:
+            logger.error("ML on_lab failed: %s", exc, exc_info=True)
+
+    async def _run_ml_icu(self, event_data: dict) -> None:
+        if not self.ml_module:
+            return
+        try:
             await self.ml_module.on_icu(event_data)
+        except Exception as exc:
+            logger.error("ML on_icu failed: %s", exc, exc_info=True)
+
+    async def _run_ml_vitals(self, event_data: dict) -> None:
+        if not self.ml_module:
+            return
+        try:
+            await self.ml_module.on_vitals(event_data)
+        except Exception as exc:
+            logger.error("ML on_vitals failed: %s", exc, exc_info=True)
 
     async def _handle_vitals(self, event_data: dict):
         """Handle vitals/chartevent"""
@@ -284,10 +350,18 @@ class UnifiedConsumer:
         logger.debug(f"📊 Chartevent: {chartevent.chartevent.label} - Patient {chartevent.patient.subject_id}")
 
         await self._broadcast(chartevent.model_dump(), self.vitals_sse_queues)
+        if os.environ.get("SEPSENSE_STREAM_TRACE", "").strip().lower() in ("1", "true", "yes"):
+            logger.info(
+                "STREAM vitals broadcast subject=%s time=%s itemid=%s value=%s class=%s",
+                chartevent.patient.subject_id,
+                chartevent.event_time,
+                chartevent.chartevent.itemid,
+                chartevent.chartevent.value_numeric,
+                (event_data.get("provenance") or {}).get("data_class"),
+            )
 
-        # Trigger ML module
         if self.ml_module:
-            await self.ml_module.on_vitals(event_data)
+            asyncio.create_task(self._run_ml_vitals(event_data))
         if self.world_model_bridge:
             try:
                 self.world_model_bridge.on_vitals(event_data)
@@ -316,9 +390,16 @@ class UnifiedConsumer:
 
         await self._broadcast(alert.model_dump(), self.sepsis_sse_queues)
 
-        # Trigger RAG module to generate recommendations
         if self.rag_module:
+            asyncio.create_task(self._run_rag_on_alert(event_data))
+
+    async def _run_rag_on_alert(self, event_data: dict) -> None:
+        if not self.rag_module:
+            return
+        try:
             await self.rag_module.on_sepsis_alert(event_data)
+        except Exception as exc:
+            logger.error("RAG on_sepsis_alert failed: %s", exc, exc_info=True)
 
     async def _handle_clinical_recommendation(self, event_data: dict):
         """Handle clinical recommendation event from RAG module"""

@@ -6,6 +6,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
+import { getApiUrl } from '../config/api';
 import { createDemoPatients, demoMode } from '../data/demoData';
 
 const provenanceClass = (event) => event?.provenance?.data_class ?? null;
@@ -34,6 +35,133 @@ function makeFeedEntry(type, payload) {
 
 function prependFeed(setter, entry) {
   setter((prev) => [entry, ...prev].slice(0, MAX_CLINICAL_FEED));
+}
+
+/** Stable Map keys across admissions / vitals / alerts (string vs number). */
+function patientKey(subjectId) {
+  if (subjectId == null || subjectId === '') return '';
+  return String(subjectId);
+}
+
+/** Dedupe key for chart points (synthetic: simulation_time + itemid; replay: event_time + value). */
+function chartPointId(charteventData) {
+  const ce = charteventData.chartevent;
+  const prov = charteventData.provenance;
+  if (!ce) return '';
+  if (prov?.plugin_id != null && prov?.simulation_time != null && ce.itemid != null) {
+    return `${prov.plugin_id}:${prov.simulation_time}:${ce.itemid}`;
+  }
+  return `${ce.itemid}:${charteventData.event_time}:${ce.value_numeric}`;
+}
+
+function mergeCharteventIntoMap(newPatients, charteventData, maxPatients) {
+  const patientId = patientKey(charteventData.patient?.subject_id);
+  if (!patientId || !charteventData.chartevent) return;
+
+    const itemid = String(charteventData.chartevent.itemid);
+
+    if (newPatients.has(patientId)) {
+      const patientData = newPatients.get(patientId);
+      const chartevents = { ...patientData.chartevents };
+
+      if (!chartevents[itemid]) {
+      chartevents[itemid] = {
+        label: charteventData.chartevent.label,
+        category: charteventData.chartevent.category,
+        param_type: charteventData.chartevent.param_type,
+        unit: charteventData.chartevent.unit,
+        values: [],
+      };
+    }
+
+    const pointId = chartPointId(charteventData);
+    const newPoint = {
+      id: pointId,
+      time: charteventData.event_time,
+      value_numeric: charteventData.chartevent.value_numeric,
+      value_text: charteventData.chartevent.value_text,
+      dataClass: provenanceClass(charteventData),
+    };
+    const dup = pointId && chartevents[itemid].values.some((v) => v.id === pointId);
+    const values = dup
+      ? chartevents[itemid].values
+      : [...chartevents[itemid].values, newPoint].sort(
+          (a, b) => new Date(a.time) - new Date(b.time),
+        );
+
+    while (values.length > MAX_VITAL_POINTS) {
+      values.shift();
+    }
+
+    chartevents[itemid].values = values;
+
+    newPatients.set(patientId, {
+      ...patientData,
+      chartevents,
+      dataClass: provenanceClass(charteventData) || patientData.dataClass,
+    });
+    return;
+  }
+
+  const newEntry = {
+    patient: charteventData.patient,
+    admissions: [],
+    labs: [],
+    icuStays: [],
+    chartevents: {
+      [itemid]: {
+        label: charteventData.chartevent.label,
+        category: charteventData.chartevent.category,
+        param_type: charteventData.chartevent.param_type,
+        unit: charteventData.chartevent.unit,
+        values: [{
+          id: chartPointId(charteventData),
+          time: charteventData.event_time,
+          value_numeric: charteventData.chartevent.value_numeric,
+          value_text: charteventData.chartevent.value_text,
+          dataClass: provenanceClass(charteventData),
+        }],
+      },
+    },
+    sepsisAlerts: [],
+    firstSeen: new Date(charteventData.event_time),
+    dataClass: provenanceClass(charteventData),
+  };
+
+  if (newPatients.size >= maxPatients) {
+    let oldestKey = null;
+    let oldestTime = new Date();
+
+    for (const [key, value] of newPatients.entries()) {
+      if (value.firstSeen < oldestTime) {
+        oldestTime = value.firstSeen;
+        oldestKey = key;
+      }
+    }
+
+    if (oldestKey) {
+      newPatients.delete(oldestKey);
+    }
+  }
+
+  newPatients.set(patientId, newEntry);
+}
+
+async function backfillRecent(endpoint, applyOne, setPatients, maxPatients) {
+  const api = getApiUrl();
+  try {
+    const res = await fetch(`${api}${endpoint}`);
+    if (!res.ok) return;
+    const rows = await res.json();
+    if (!Array.isArray(rows) || !rows.length) return;
+    setPatients((prev) => {
+      const newPatients = new Map(prev);
+      rows.forEach((row) => applyOne(newPatients, row, maxPatients));
+      return newPatients;
+    });
+  } catch (err) {
+    console.warn(`Backfill ${endpoint} failed:`, err);
+  }
 }
 
 export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sepsisAlertsUrl, maxPatients = 20) => {
@@ -88,7 +216,7 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
 
           setPatients((prevPatients) => {
             const newPatients = new Map(prevPatients);
-            const patientId = admission.patient.subject_id;
+            const patientId = patientKey(admission.patient.subject_id);
 
             if (newPatients.has(patientId)) {
               // Add admission to existing patient
@@ -177,7 +305,7 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
 
           setPatients((prevPatients) => {
             const newPatients = new Map(prevPatients);
-            const patientId = lab.patient.subject_id;
+            const patientId = patientKey(lab.patient.subject_id);
 
             if (newPatients.has(patientId)) {
               // Add lab to existing patient
@@ -267,7 +395,7 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
 
           setPatients((prevPatients) => {
             const newPatients = new Map(prevPatients);
-            const patientId = icuAdmission.patient.subject_id;
+            const patientId = patientKey(icuAdmission.patient.subject_id);
 
             if (newPatients.has(patientId)) {
               // Add ICU stay to existing patient
@@ -363,6 +491,7 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
       eventSource.addEventListener('connected', () => {
         setConnectionStatus(prev => ({ ...prev, vitals: 'connected' }));
         reconnectAttemptsRef.current.vitals = 0;
+        backfillRecent('/api/vitals', mergeCharteventIntoMap, setPatients, maxPatients);
       });
 
       eventSource.addEventListener('chartevent', (event) => {
@@ -374,91 +503,7 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
 
           setPatients((prevPatients) => {
             const newPatients = new Map(prevPatients);
-            const patientId = charteventData.patient.subject_id;
-
-            if (newPatients.has(patientId)) {
-              // Add chartevent to existing patient
-              const patientData = newPatients.get(patientId);
-              const chartevents = { ...patientData.chartevents };
-              const itemid = charteventData.chartevent.itemid;
-
-              if (!chartevents[itemid]) {
-                chartevents[itemid] = {
-                  label: charteventData.chartevent.label,
-                  category: charteventData.chartevent.category,
-                  param_type: charteventData.chartevent.param_type,
-                  unit: charteventData.chartevent.unit,
-                  values: []
-                };
-              }
-
-              const newPoint = {
-                time: charteventData.event_time,
-                value_numeric: charteventData.chartevent.value_numeric,
-                value_text: charteventData.chartevent.value_text,
-              };
-              const dup = chartevents[itemid].values.some(
-                (v) => v.time === newPoint.time && v.value_numeric === newPoint.value_numeric
-              );
-              const values = dup
-                ? chartevents[itemid].values
-                : [...chartevents[itemid].values, newPoint];
-
-              while (values.length > MAX_VITAL_POINTS) {
-                values.shift();
-              }
-
-              chartevents[itemid].values = values;
-
-              newPatients.set(patientId, {
-                ...patientData,
-                chartevents
-              });
-            } else {
-              // Create new patient entry for chartevent
-              const itemid = charteventData.chartevent.itemid;
-              const newEntry = {
-                patient: charteventData.patient,
-                admissions: [],
-                labs: [],
-                icuStays: [],
-                chartevents: {
-                  [itemid]: {
-                    label: charteventData.chartevent.label,
-                    category: charteventData.chartevent.category,
-                    param_type: charteventData.chartevent.param_type,
-                    unit: charteventData.chartevent.unit,
-                    values: [{
-                      time: charteventData.event_time,
-                      value_numeric: charteventData.chartevent.value_numeric,
-                      value_text: charteventData.chartevent.value_text
-                    }]
-                  }
-                },
-                sepsisAlerts: [],
-                firstSeen: new Date(charteventData.event_time)
-              };
-
-              // FIFO eviction if exceeding max patients
-              if (newPatients.size >= maxPatients) {
-                let oldestKey = null;
-                let oldestTime = new Date();
-
-                for (const [key, value] of newPatients.entries()) {
-                  if (value.firstSeen < oldestTime) {
-                    oldestTime = value.firstSeen;
-                    oldestKey = key;
-                  }
-                }
-
-                if (oldestKey) {
-                  newPatients.delete(oldestKey);
-                }
-              }
-
-              newPatients.set(patientId, newEntry);
-            }
-
+            mergeCharteventIntoMap(newPatients, charteventData, maxPatients);
             return newPatients;
           });
         } catch (err) {
@@ -501,7 +546,7 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
 
           setPatients((prevPatients) => {
             const newPatients = new Map(prevPatients);
-            const patientId = alert.patient.subject_id;
+            const patientId = patientKey(alert.patient.subject_id);
 
             if (newPatients.has(patientId)) {
               const patientData = newPatients.get(patientId);
@@ -579,8 +624,13 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
     connectVitals();
     connectSepsisAlerts();
 
+    const vitalsPoll = setInterval(() => {
+      backfillRecent('/api/vitals', mergeCharteventIntoMap, setPatients, maxPatients);
+    }, 3000);
+
     // Cleanup on unmount
     return () => {
+      clearInterval(vitalsPoll);
       if (admissionSourceRef.current) {
         admissionSourceRef.current.close();
       }
@@ -621,9 +671,9 @@ export const useMultiStreamSSE = (admissionsUrl, labsUrl, icuUrl, vitalsUrl, sep
   };
 
   // Convert Map to Array for rendering
-  const patientArray = Array.from(patients.values()).sort(
-    (a, b) => b.firstSeen - a.firstSeen
-  );
+  const patientArray = Array.from(patients.values())
+    .filter((p) => patientKey(p?.patient?.subject_id))
+    .sort((a, b) => b.firstSeen - a.firstSeen);
 
   return {
     patients: patientArray,
