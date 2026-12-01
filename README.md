@@ -9,7 +9,7 @@ This is a local prototype intended for a very small group of users. It has no Do
 - **Streaming pipeline:** Admissions, labs, ICU stays and vitals are replayed from SQLite or synthetic adapters into Kafka topics.
 - **Real-time inference:** An XGBoost classifier uses 23 clinical features, with IterativeImputer for missing values and SOFA-based features.
 - **Clinical World Model (optional):** Pretrained SepsisAgent GRU for trajectory simulation when checkpoints are present.
-- **Clinical recommendations:** Optional RAG over Surviving Sepsis Campaign PDFs using MongoDB Atlas and Gemini.
+- **Clinical recommendations:** Optional RAG over Surviving Sepsis Campaign PDFs using local ChromaDB + Gemini (see `docs/RAG_LOCAL.md`).
 - **Live dashboard:** FastAPI Server-Sent Events feed a React dashboard with live monitoring, risk history, labs, vitals and simulation controls.
 
 ## Data source adapters
@@ -37,7 +37,7 @@ Plugins publish to the same Kafka topics as before. See `adapters/docs/ARCHITECT
 - **uv** (Python package manager)
 - **Docker** for local [Redpanda](https://redpanda.com/) on `127.0.0.1:9092`, or a remote Kafka cluster (Confluent Cloud with SASL)
 - **MIMIC-IV demo SQLite DB** (`mimic_demo.db`) — optional if you only use **Synthetic**
-- Optional: **MongoDB Atlas** + **Gemini API key** for RAG
+- Optional: **Gemini API key** for RAG (local ChromaDB at `_data/chroma_db/`)
 - Optional: SepsisAgent World Model checkpoints — see `docs/WORLD_MODEL_ARCHITECTURE.md`
 
 ## Setup
@@ -83,20 +83,7 @@ For **Confluent Cloud**, `_data/kafka_config.json` uses SASL_SSL:
 }
 ```
 
-`_data/rag_config.json` (optional):
-
-```json
-{
-  "mongodb_connection_string": "cluster0.xxxxx.mongodb.net",
-  "mongodb_username": "...",
-  "mongodb_password": "...",
-  "mongodb_database": "sepsis_guidelines",
-  "mongodb_collection": "guideline_chunks",
-  "gemini_api_key": "...",
-  "rag_enabled": true,
-  "rag_probability_threshold": 0.5
-}
-```
+RAG (optional): set `GEMINI_API_KEY` in `.env.local` or copy `config/rag_config.example.json` → `_data/rag_config.json`. See `docs/RAG_LOCAL.md`.
 
 Environment variables override config files with the `SEPSENSE_` prefix (e.g., `SEPSENSE_KAFKA_BOOTSTRAP_SERVERS`, `SEPSENSE_GEMINI_API_KEY`).
 
@@ -256,7 +243,7 @@ Set `VITE_DEMO_MODE=true` for offline UI preview only (no Kafka). Restart Vite a
 - **No live data in UI:** `VITE_DEMO_MODE=false`, backend + producer + Redpanda running; start an adapter from **Data sources**.
 - **Missing model artifacts:** run `python -m ml.training.train_local`.
 - **World Model unavailable:** add checkpoint files or `SEPSENSE_WORLDMODEL_DIR`.
-- **RAG disabled:** verify `_data/rag_config.json` or `SEPSENSE_RAG_*` settings.
+- **RAG disabled:** set `GEMINI_API_KEY`, run `python -m rag.ingest_guidelines`, see `docs/RAG_LOCAL.md`.
 
 ## Frontend notes
 

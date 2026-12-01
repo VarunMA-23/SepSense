@@ -157,7 +157,7 @@ Return ONLY valid JSON, no additional text."""
 
     # Call Gemini
     response = await gemini_client.aio.models.generate_content(
-        model="gemini-2.0-flash-001",
+        model="gemini-3.1-flash-lite",
         contents=prompt
     )
 

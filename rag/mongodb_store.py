@@ -1,7 +1,8 @@
 """
-MongoDB Atlas Vector Store
+DEPRECATED: MongoDB Atlas vector store (pre-Chroma migration).
 
-Manages vector embeddings in MongoDB Atlas with vector search capability.
+Active RAG uses `rag.vector_store.ChromaGuidelineStore`. This module is retained
+for reference only and is not used by the streaming pipeline.
 """
 
 from typing import List, Dict, Optional
@@ -19,7 +20,9 @@ class MongoDBVectorStore:
         username: str,
         password: str,
         database: str = "sepsis_guidelines",
-        collection: str = "guideline_chunks"
+        collection: str = "guideline_chunks",
+        mongodb_uri: Optional[str] = None,
+        vector_index_name: str = "guideline_vector_index",
     ):
         """
         Initialize MongoDB connection
@@ -35,16 +38,18 @@ class MongoDBVectorStore:
         username_encoded = urllib.parse.quote_plus(username)
         password_encoded = urllib.parse.quote_plus(password)
 
-        # Build full connection string
-        if "mongodb+srv://" in connection_string:
-            # Extract the cluster part
+        self.vector_index_name = vector_index_name
+
+        if mongodb_uri:
+            full_uri = mongodb_uri
+        elif connection_string.startswith(("mongodb+srv://", "mongodb://")):
+            full_uri = connection_string
+        elif "mongodb+srv://" in connection_string:
             cluster_part = connection_string.replace("mongodb+srv://", "")
             full_uri = f"mongodb+srv://{username_encoded}:{password_encoded}@{cluster_part}"
         else:
-            # Standard connection string
-            full_uri = connection_string.replace(
-                "mongodb://",
-                f"mongodb://{username_encoded}:{password_encoded}@"
+            full_uri = (
+                f"mongodb+srv://{username_encoded}:{password_encoded}@{connection_string}"
             )
 
         self.client = MongoClient(full_uri)
@@ -57,6 +62,15 @@ class MongoDBVectorStore:
             print(f"✓ Connected to MongoDB Atlas: {database}.{collection}")
         except ConnectionFailure as e:
             raise ConnectionFailure(f"Failed to connect to MongoDB Atlas: {e}")
+
+    def find_existing_chunk_ids(self, chunk_ids: List[str]) -> set:
+        if not chunk_ids:
+            return set()
+        cursor = self.collection.find(
+            {"chunk_id": {"$in": chunk_ids}},
+            {"chunk_id": 1},
+        )
+        return {doc["chunk_id"] for doc in cursor if doc.get("chunk_id")}
 
     def insert_documents(self, documents: List[Dict]) -> List[str]:
         """
@@ -97,7 +111,7 @@ class MongoDBVectorStore:
         # Build vector search stage
         vector_search_stage = {
             "$vectorSearch": {
-                "index": "vector_index",  # Must match index name in Atlas
+                "index": self.vector_index_name,
                 "path": "embedding",
                 "queryVector": query_embedding,
                 "numCandidates": top_k * 10,  # Oversample for better results
@@ -170,7 +184,7 @@ def create_vector_index_command(
     database: str = "sepsis_guidelines",
     collection: str = "guideline_chunks",
     index_name: str = "guideline_vector_index",
-    num_dimensions: int = 768
+    num_dimensions: int = 768,
 ) -> Dict:
     """
     Generate the MongoDB Atlas vector index creation command

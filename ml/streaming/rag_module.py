@@ -2,7 +2,7 @@
 RAG Module - Pluggable clinical recommendation engine for UnifiedConsumer
 
 Does NOT consume Kafka directly - receives sepsis alerts via callback from UnifiedConsumer.
-Generates evidence-based recommendations using MongoDB Atlas + Gemini RAG.
+Generates evidence-based recommendations using local ChromaDB + Gemini RAG.
 Publishes to clinical-recommendations topic.
 """
 
@@ -15,8 +15,8 @@ from typing import Dict, List, Optional
 from confluent_kafka import Producer
 from google import genai
 
-from rag.embedding_service import GeminiEmbeddingService
-from rag.mongodb_store import MongoDBVectorStore
+from rag.embedding_service import create_embedding_service
+from rag.vector_store import ChromaGuidelineStore
 from backend.api.models import (
     ClinicalRecommendation,
     SepsisAlertReference,
@@ -35,7 +35,7 @@ class RAGModule:
     Architecture:
     - UnifiedConsumer calls on_sepsis_alert() for each sepsis alert
     - Filters by probability threshold (default: 0.5 = HIGH/CRITICAL only)
-    - Queries MongoDB Atlas vector search for relevant guidelines
+    - Queries local ChromaDB for relevant guidelines
     - Generates recommendations using Gemini
     - Publishes to clinical-recommendations topic via its own Producer
     """
@@ -43,58 +43,58 @@ class RAGModule:
     def __init__(
         self,
         kafka_config: dict,
-        mongodb_uri: str,
-        mongodb_username: str,
-        mongodb_password: str,
         gemini_api_key: str,
-        mongodb_database: str = "sepsis_guidelines",
-        mongodb_collection: str = "guideline_chunks",
         probability_threshold: float = 0.5,
+        chroma_persist_directory: str = "_data/chroma_db",
+        chroma_collection_name: str = "sepsis_guidelines_minilm",
+        embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2",
+        embedding_dimension: int = 384,
+        generation_model: str = "gemini-3.1-flash-lite",
+        retrieval_top_k: int = 5,
+        retrieval_score_threshold: float = 0.7,
     ):
-        """
-        Initialize RAG module
-
-        Args:
-            kafka_config: Kafka configuration dict
-            mongodb_uri: MongoDB Atlas connection string
-            mongodb_username: MongoDB username
-            mongodb_password: MongoDB password
-            gemini_api_key: Google Gemini API key
-            mongodb_database: MongoDB database name
-            mongodb_collection: MongoDB collection name
-            probability_threshold: Minimum sepsis probability to generate recommendations
-        """
         logger.info("Initializing RAGModule...")
 
         self.probability_threshold = probability_threshold
+        self.retrieval_top_k = retrieval_top_k
+        self.retrieval_score_threshold = retrieval_score_threshold
+        self._published_alert_keys: Dict[str, str] = {}
 
-        # Initialize MongoDB Atlas vector store
         try:
-            self.vector_store = MongoDBVectorStore(
-                connection_string=mongodb_uri,
-                username=mongodb_username,
-                password=mongodb_password,
-                database=mongodb_database,
-                collection=mongodb_collection
+            self.vector_store = ChromaGuidelineStore(
+                persist_directory=chroma_persist_directory,
+                collection_name=chroma_collection_name,
+                embedding_model=embedding_model,
+                embedding_dimension=embedding_dimension,
             )
             doc_count = self.vector_store.count_documents()
-            logger.info(f"Connected to MongoDB Atlas ({doc_count} guideline chunks)")
+            logger.info(
+                "ChromaDB guideline store ready (%s chunks at %s)",
+                doc_count,
+                chroma_persist_directory,
+            )
         except Exception as e:
-            logger.error(f"Failed to connect to MongoDB Atlas: {e}")
+            logger.error("Failed to open ChromaDB: %s", e)
             raise
 
-        # Initialize Gemini embedding service
         try:
-            self.embedding_service = GeminiEmbeddingService(api_key=gemini_api_key)
-            logger.info("Initialized Gemini embedding service")
+            self.embedding_service = create_embedding_service(
+                {
+                    "embedding_provider": "local",
+                    "embedding_model": embedding_model,
+                }
+            )
+            logger.info(
+                "Initialized local embedding service (%s; loads on first query)",
+                embedding_model,
+            )
         except Exception as e:
-            logger.error(f"Failed to initialize Gemini embeddings: {e}")
+            logger.error("Failed to initialize local embeddings: %s", e)
             raise
 
-        # Initialize Gemini client for generation
         try:
             self.gemini_client = genai.Client(api_key=gemini_api_key)
-            self.generation_model = "gemini-2.0-flash-001"
+            self.generation_model = generation_model
             logger.info(f"Initialized Gemini generation model: {self.generation_model}")
         except Exception as e:
             logger.error(f"Failed to initialize Gemini client: {e}")
@@ -130,6 +130,11 @@ class RAGModule:
                 logger.debug(f"Skipping alert for {subject_id} (probability {probability:.2f} < {self.probability_threshold})")
                 return
 
+            dedupe_key = f"{subject_id}:{hadm_id}:{event_time}:{probability:.4f}"
+            if self._published_alert_keys.get(dedupe_key):
+                logger.debug("Skipping duplicate RAG trigger for %s", dedupe_key)
+                return
+
             # Determine patient category from age
             patient_category = self._determine_patient_category(patient_age)
             logger.info(f"Generating recommendation for {subject_id} (age: {patient_age}, category: {patient_category}, probability: {probability:.2f}, risk: {risk_level})")
@@ -150,6 +155,7 @@ class RAGModule:
 
             # Publish to Kafka
             self._publish_recommendation(recommendation, generation_time_ms)
+            self._published_alert_keys[dedupe_key] = recommendation.recommendation_id
 
         except Exception as e:
             logger.error(f"Error processing sepsis alert: {e}", exc_info=True)
@@ -203,14 +209,13 @@ class RAGModule:
         query_text = self._build_query(probability, risk_level, sofa_score)
 
         # Get query embedding
-        query_embedding = await self.embedding_service.embed_text(query_text)
+        query_embedding = await self.embedding_service.embed_query(query_text)
 
-        # Search MongoDB Atlas vector database with patient category filter
         search_results = self.vector_store.vector_search(
             query_embedding=query_embedding,
-            top_k=5,
-            score_threshold=0.7,
-            patient_category=patient_category  # Filter by adult/pediatric
+            top_k=self.retrieval_top_k,
+            score_threshold=self.retrieval_score_threshold,
+            patient_category=patient_category,
         )
 
         if not search_results:

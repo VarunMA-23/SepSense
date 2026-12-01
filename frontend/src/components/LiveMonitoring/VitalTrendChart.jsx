@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import * as d3 from 'd3';
-import { filterPointsInWindow, formatClinicalTime } from '../../utils/clinicalMonitoring';
+import {
+  filterPointsInWindow,
+  formatClinicalTime,
+  parseClinicalTime,
+} from '../../utils/clinicalMonitoring';
 
 const MARGIN = { top: 8, right: 12, bottom: 22, left: 36 };
 
@@ -15,6 +19,7 @@ export function VitalTrendChart({
 }) {
   const svgRef = useRef(null);
   const wrapRef = useRef(null);
+  const hasAnimatedRef = useRef(false);
   const [width, setWidth] = useState(280);
   const [tooltip, setTooltip] = useState(null);
 
@@ -55,7 +60,12 @@ export function VitalTrendChart({
 
     const x = d3
       .scaleTime()
-      .domain(d3.extent(windowed, (d) => new Date(d.time)))
+      .domain(
+        d3.extent(windowed, (d) => {
+          const t = parseClinicalTime(d.time);
+          return Number.isNaN(t) ? new Date(0) : new Date(t);
+        })
+      )
       .range([0, innerW]);
 
     const yExtent = d3.extent(windowed, (d) => d.value);
@@ -81,9 +91,12 @@ export function VitalTrendChart({
 
     const line = d3
       .line()
-      .x((d) => x(new Date(d.time)))
+      .x((d) => {
+        const t = parseClinicalTime(d.time);
+        return Number.isNaN(t) ? 0 : x(new Date(t));
+      })
       .y((d) => y(d.value))
-      .defined((d) => d.value != null);
+      .defined((d) => d.value != null && !Number.isNaN(parseClinicalTime(d.time)));
 
     const path = g
       .append('path')
@@ -93,20 +106,30 @@ export function VitalTrendChart({
       .attr('stroke-width', 1.75)
       .attr('d', line);
 
-    const totalLength = path.node()?.getTotalLength?.() || 0;
-    path
-      .attr('stroke-dasharray', `${totalLength} ${totalLength}`)
-      .attr('stroke-dashoffset', totalLength)
-      .transition()
-      .duration(450)
-      .ease(d3.easeCubicOut)
-      .attr('stroke-dashoffset', 0);
+    if (hasAnimatedRef.current) {
+      path.attr('stroke-dasharray', 'none').attr('stroke-dashoffset', 0);
+    } else {
+      const totalLength = path.node()?.getTotalLength?.() || 0;
+      path
+        .attr('stroke-dasharray', `${totalLength} ${totalLength}`)
+        .attr('stroke-dashoffset', totalLength)
+        .transition()
+        .duration(320)
+        .ease(d3.easeCubicOut)
+        .attr('stroke-dashoffset', 0)
+        .on('end', () => {
+          hasAnimatedRef.current = true;
+        });
+    }
 
     g.selectAll('circle.pt')
       .data(windowed)
       .join('circle')
       .attr('class', 'pt')
-      .attr('cx', (d) => x(new Date(d.time)))
+      .attr('cx', (d) => {
+        const t = parseClinicalTime(d.time);
+        return Number.isNaN(t) ? 0 : x(new Date(t));
+      })
       .attr('cy', (d) => y(d.value))
       .attr('r', 3)
       .attr('fill', color)
@@ -114,8 +137,9 @@ export function VitalTrendChart({
       .attr('stroke-width', 1)
       .style('cursor', 'crosshair')
       .on('mouseenter', (_, d) => {
+        const t = parseClinicalTime(d.time);
         setTooltip({
-          x: x(new Date(d.time)) + MARGIN.left,
+          x: (Number.isNaN(t) ? 0 : x(new Date(t))) + MARGIN.left,
           y: y(d.value) + MARGIN.top,
           label: `${d.value}${unit ? ` ${unit}` : ''}`,
           time: formatClinicalTime(d.time),

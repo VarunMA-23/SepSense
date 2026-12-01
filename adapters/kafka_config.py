@@ -93,11 +93,16 @@ def build_consumer_conf(
     *,
     log_level: int = 4,
 ) -> dict[str, Any]:
+    offset_reset = os.environ.get("SEPSENSE_KAFKA_OFFSET_RESET", "").strip().lower()
+    if offset_reset not in ("earliest", "latest"):
+        offset_reset = str(settings.get("consumer_offset_reset", "earliest")).lower()
+    if offset_reset not in ("earliest", "latest"):
+        offset_reset = "earliest"
     conf: dict[str, Any] = {
         "bootstrap.servers": clean_bootstrap_servers(settings["bootstrap_servers"]),
         "security.protocol": settings["security_protocol"],
         "group.id": group_id,
-        "auto.offset.reset": "earliest",
+        "auto.offset.reset": offset_reset,
         "enable.auto.commit": True,
         "log_level": log_level,
     }

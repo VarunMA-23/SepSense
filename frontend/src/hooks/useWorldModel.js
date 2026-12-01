@@ -13,57 +13,51 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { getApiUrl } from '../config/api';
 
 const API = getApiUrl();
+const SIMULATE_TIMEOUT_MS = 120_000;
+
+function formatApiError(data, fallback) {
+  const detail = data?.detail;
+  if (!detail) return fallback;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((d) => d?.msg || JSON.stringify(d))
+      .join(' ');
+  }
+  return fallback;
+}
 
 export const useWorldModel = (patientId) => {
+  const patientKey = patientId != null && patientId !== '' ? String(patientId) : null;
   const [status, setStatus]           = useState(null);
   const [simulation, setSimulation]   = useState(null);
   const [loading, setLoading]         = useState(false);
   const [error, setError]             = useState(null);
-  const [liveUpdate, setLiveUpdate]   = useState(null); // last SSE push
   const abortRef = useRef(null);
-  const esRef    = useRef(null);
 
-  // -------------------------------------------------------------------------
-  // Live SSE subscription — receives background simulation results
-  // -------------------------------------------------------------------------
   useEffect(() => {
-    if (!patientId) return;
+    if (!patientKey) return undefined;
+    setSimulation(null);
+    setError(null);
+    return undefined;
+  }, [patientKey]);
 
-    const es = new EventSource(`${API}/stream/world-model`);
-    esRef.current = es;
-
-    es.addEventListener('world-model-update', (e) => {
-      try {
-        const payload = JSON.parse(e.data);
-        // Only update state for the currently viewed patient
-        if (payload.patient_id === String(patientId)) {
-          setLiveUpdate(payload);
-          // If the user has not yet run a manual simulation, show the live one
-          setSimulation((prev) => prev ?? payload.simulation);
-        }
-      } catch (_) { /* ignore parse errors */ }
-    });
-
-    es.onerror = () => {
-      // EventSource reconnects automatically — no action needed
-    };
-
-    return () => {
-      es.close();
-      esRef.current = null;
-    };
-  }, [patientId]);
+  useEffect(() => () => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+  }, []);
 
   // -------------------------------------------------------------------------
   // Fetch model status for this patient
   // -------------------------------------------------------------------------
   const fetchStatus = useCallback(async () => {
-    if (!patientId) return;
+    if (!patientKey) return;
     try {
-      const res = await fetch(`${API}/api/patients/${patientId}/world-model/status`);
+      const res = await fetch(`${API}/api/patients/${patientKey}/world-model/status`);
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail || `Status ${res.status}`);
+        throw new Error(formatApiError(data, `Status ${res.status}`));
       }
       const data = await res.json();
       setStatus(data);
@@ -71,7 +65,7 @@ export const useWorldModel = (patientId) => {
     } catch (err) {
       setError(err.message);
     }
-  }, [patientId]);
+  }, [patientKey]);
 
   // -------------------------------------------------------------------------
   // Run counterfactual simulation
@@ -88,20 +82,22 @@ export const useWorldModel = (patientId) => {
     scenarios,
     horizonSteps = 6,
   }) => {
-    if (!patientId) return;
+    if (!patientKey) return;
 
     // Cancel any previous in-flight request
     if (abortRef.current) {
       abortRef.current.abort();
     }
-    abortRef.current = new AbortController();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const timeoutId = setTimeout(() => controller.abort(), SIMULATE_TIMEOUT_MS);
 
     setLoading(true);
     setError(null);
 
     try {
       const body = {
-        patient_id:          patientId,
+        patient_id:          patientKey,
         static_features:     staticFeatures || {},
         observation_history: observationHistory || [],
         scenarios: scenarios || [
@@ -117,42 +113,49 @@ export const useWorldModel = (patientId) => {
       };
 
       const res = await fetch(
-        `${API}/api/patients/${patientId}/world-model/simulate`,
+        `${API}/api/patients/${patientKey}/world-model/simulate`,
         {
           method:  'POST',
           headers: { 'Content-Type': 'application/json' },
           body:    JSON.stringify(body),
-          signal:  abortRef.current.signal,
+          signal:  controller.signal,
         }
       );
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail || `Simulation failed (${res.status})`);
+        throw new Error(formatApiError(data, `Simulation failed (${res.status})`));
       }
 
       const data = await res.json();
       setSimulation(data);
+      setError(null);
       return data;
 
     } catch (err) {
-      if (err.name !== 'AbortError') {
+      if (err.name === 'AbortError') {
+        setError(
+          'Simulation timed out or was cancelled. Live vitals may be contending with the '
+          + 'World Model worker — retry in a few seconds, or restart the backend after updating.',
+        );
+      } else {
         setError(err.message);
       }
     } finally {
+      clearTimeout(timeoutId);
       setLoading(false);
     }
-  }, [patientId]);
+  }, [patientKey]);
 
   // -------------------------------------------------------------------------
   // Retrieve a cached simulation by ID
   // -------------------------------------------------------------------------
   const fetchSimulation = useCallback(async (simulationId) => {
-    if (!patientId || !simulationId) return;
+    if (!patientKey || !simulationId) return;
     setLoading(true);
     try {
       const res = await fetch(
-        `${API}/api/patients/${patientId}/world-model/simulations/${simulationId}`
+        `${API}/api/patients/${patientKey}/world-model/simulations/${simulationId}`
       );
       if (!res.ok) throw new Error(`Not found (${res.status})`);
       const data = await res.json();
@@ -163,12 +166,12 @@ export const useWorldModel = (patientId) => {
     } finally {
       setLoading(false);
     }
-  }, [patientId]);
+  }, [patientKey]);
 
   return {
     status,
     simulation,
-    liveUpdate,
+    liveUpdate: null,
     loading,
     error,
     fetchStatus,

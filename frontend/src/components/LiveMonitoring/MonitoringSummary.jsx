@@ -60,6 +60,11 @@ export function MonitoringSummary({
 
   const dataClasses = [...new Set(patients.map((p) => p.dataClass).filter(Boolean))];
   const isSynthetic = dataClasses.includes('SYNTHETIC');
+  const producerStopped =
+    !demoMode
+    && (activeSource === 'No active producer'
+      || activeSource === 'Producer unreachable'
+      || activeSource === '—');
 
   let latestPatientEvent = null;
   patients.forEach((p) => {
@@ -70,6 +75,15 @@ export function MonitoringSummary({
 
   return (
     <div className="monitoring-summary">
+      {producerStopped ? (
+        <div className="simulated-banner lm-stream-warning" role="alert">
+          <strong>Vital streams paused</strong>
+          <span>
+            Charts only move when a data source is running. In Controls → start{' '}
+            <strong>Synthetic Patient Generator</strong> (or MIMIC replay) and keep the backend on port 8000.
+          </span>
+        </div>
+      ) : null}
       {isSynthetic ? (
         <div className="simulated-banner" role="status">
           <strong>Simulated clinical data</strong>

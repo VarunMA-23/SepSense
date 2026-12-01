@@ -9,6 +9,30 @@ feature ordering or model hyperparameters — these must match the checkpoint.
 import os
 from pathlib import Path
 
+
+def _load_repo_dotenv() -> None:
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    root = Path(__file__).resolve().parents[2]
+    load_dotenv(root / ".env.local")
+    load_dotenv(root / ".env")
+
+
+def _resolve_worldmodel_dir() -> str:
+    _load_repo_dotenv()
+    root = Path(__file__).resolve().parents[2]
+    default = root / "SepsisAgent-main" / "worldmodel"
+    raw = os.environ.get("SEPSENSE_WORLDMODEL_DIR")
+    if not raw:
+        return str(default)
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = root / path
+    return str(path)
+
+
 # ---------------------------------------------------------------------------
 # Checkpoint locations
 # ---------------------------------------------------------------------------
@@ -16,11 +40,8 @@ from pathlib import Path
 # Default: resolve relative to this file so the backend can be run from any cwd.
 _REPO_ROOT = Path(__file__).resolve().parents[2]  # …/Sepsense
 
-WORLDMODEL_DIR_DEFAULT = str(
-    _REPO_ROOT / "SepsisAgent-main" / "worldmodel"
-)
-# Allow override via environment variable
-WORLDMODEL_DIR = os.environ.get("SEPSENSE_WORLDMODEL_DIR", WORLDMODEL_DIR_DEFAULT)
+WORLDMODEL_DIR_DEFAULT = str(_REPO_ROOT / "SepsisAgent-main" / "worldmodel")
+WORLDMODEL_DIR = _resolve_worldmodel_dir()
 
 STATE_MODEL_FILENAME   = "state_model_log.pt"
 OUTCOME_MODEL_FILENAME = "outcome.pt"

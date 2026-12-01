@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useSimulationClock } from '../../hooks/useSimulationClock';
-import { patientLastEventTime } from '../../utils/clinicalMonitoring';
+import { patientLastEventTime, resolveChartEndTime } from '../../utils/clinicalMonitoring';
 import { MonitoringSummary } from './MonitoringSummary';
 import { PatientMonitorCard } from './PatientMonitorCard';
 import { ClinicalEventFeed } from './ClinicalEventFeed';
@@ -20,7 +20,7 @@ export function LiveMonitoringDashboard({
 }) {
   const { currentTime } = useSimulationClock();
   const [windowMinutes, setWindowMinutes] = useState(180);
-  const [selectedPatient, setSelectedPatient] = useState(null);
+  const [selectedPatientId, setSelectedPatientId] = useState(null);
 
   const chartEndTime = useMemo(() => {
     if (!patients.length) return currentTime || null;
@@ -29,12 +29,15 @@ export function LiveMonitoringDashboard({
       const t = patientLastEventTime(p);
       if (t && (!latest || new Date(t) > new Date(latest))) latest = t;
     });
-    if (!latest) return currentTime || null;
-    if (!currentTime) return latest;
-    const driftMs = Math.abs(new Date(currentTime).getTime() - new Date(latest).getTime());
-    // When /clock/status diverges from Kafka event_time, anchor charts to actual stream data.
-    return driftMs > 60 * 60 * 1000 ? latest : currentTime;
+    return resolveChartEndTime(currentTime, latest) || latest || currentTime;
   }, [patients, currentTime]);
+
+  const selectedPatient = useMemo(() => {
+    if (!selectedPatientId) return null;
+    return (
+      patients.find((p) => String(p.patient.subject_id) === String(selectedPatientId)) || null
+    );
+  }, [patients, selectedPatientId]);
 
   return (
     <div className="live-monitoring">
@@ -75,7 +78,7 @@ export function LiveMonitoringDashboard({
                 windowMinutes={windowMinutes}
                 endTime={chartEndTime}
                 dataClass={patient.dataClass}
-                onSelect={setSelectedPatient}
+                onSelect={(p) => setSelectedPatientId(p.patient.subject_id)}
               />
             ))
           )}
@@ -88,7 +91,7 @@ export function LiveMonitoringDashboard({
         <PatientMonitorDetail
           patient={selectedPatient}
           endTime={chartEndTime}
-          onClose={() => setSelectedPatient(null)}
+          onClose={() => setSelectedPatientId(null)}
         />
       ) : null}
     </div>

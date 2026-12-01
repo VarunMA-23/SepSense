@@ -21,11 +21,20 @@ from collections import OrderedDict
 from datetime import datetime
 from typing import Dict, List, Optional
 
+import json
+from pathlib import Path
+
 from .config import (
-    MAX_SIMULATIONS_CACHED,
     DEFAULT_HORIZON,
+    FEATURE_CONFIG_FILENAME,
+    MAX_SIMULATIONS_CACHED,
+    OUTCOME_MODEL_FILENAME,
+    SCALER_PARAMS_FILENAME,
+    STATE_MODEL_FILENAME,
     STEP_HOURS,
+    WORLDMODEL_DIR,
 )
+from .isolated_client import IsolatedWorldModelClient, use_isolated_world_model
 from .counterfactual_engine import run_simulation
 from .feature_adapter import FeatureAdapter
 from .model_loader import WorldModelBundle, is_model_available, load_world_model
@@ -66,6 +75,8 @@ class WorldModelService:
         self._sim_cache: OrderedDict[str, SimulationResult] = OrderedDict()
 
         self._init_error: Optional[str] = None
+        self._isolated: Optional[IsolatedWorldModelClient] = None
+        self._use_isolated = use_isolated_world_model()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -73,19 +84,37 @@ class WorldModelService:
 
     async def initialize(self) -> None:
         """
-        Load the World Model in a thread pool (non-blocking).
-        Called once at application startup.
+        Load checkpoints once at application startup.
+
+        On macOS, XGBoost (streaming ML) and in-process GRU checkpoint load
+        conflict; GRU inference runs in a dedicated worker subprocess instead.
         """
-        loop = asyncio.get_event_loop()
         try:
-            self._bundle = await loop.run_in_executor(
-                None, lambda: load_world_model(self._model_dir)
-            )
-            self._adapter = FeatureAdapter(
-                scaler_params=self._bundle.scaler_params,
-                feature_config=self._bundle.feature_config,
-            )
-            logger.info("WorldModelService: models loaded and adapter ready.")
+            dirpath = Path(self._model_dir or WORLDMODEL_DIR)
+            for fname in (
+                STATE_MODEL_FILENAME,
+                OUTCOME_MODEL_FILENAME,
+                SCALER_PARAMS_FILENAME,
+                FEATURE_CONFIG_FILENAME,
+            ):
+                if not (dirpath / fname).exists():
+                    raise FileNotFoundError(f"Missing World Model file: {dirpath / fname}")
+
+            with open(dirpath / SCALER_PARAMS_FILENAME) as f:
+                scaler_params = json.load(f)
+            with open(dirpath / FEATURE_CONFIG_FILENAME) as f:
+                feature_config = json.load(f)
+            self._adapter = FeatureAdapter(scaler_params, feature_config)
+
+            if self._use_isolated:
+                self._isolated = IsolatedWorldModelClient(str(dirpath))
+                await self._isolated.start()
+                logger.info(
+                    "WorldModelService: isolated worker ready (adapter on API process)"
+                )
+            else:
+                self._bundle = load_world_model(self._model_dir)
+                logger.info("WorldModelService: in-process models loaded")
         except Exception as exc:
             self._init_error = str(exc)
             logger.error(
@@ -94,7 +123,9 @@ class WorldModelService:
 
     @property
     def is_available(self) -> bool:
-        return self._bundle is not None and self._adapter is not None
+        if self._adapter is None:
+            return False
+        return self._bundle is not None or self._isolated is not None
 
     # ------------------------------------------------------------------
     # Patient State Management
@@ -238,18 +269,24 @@ class WorldModelService:
                 static_features=request.static_features,
             )
 
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None,
-            lambda: build_trajectory(
-                bundle=self._bundle,
-                patient_state=state,
-                scenario=request.scenario,
-                adapter=self._adapter,
-                horizon_steps=request.horizon_steps,
-                deterministic=True,
-            ),
-        )
+        if self._isolated:
+            raw = await self._isolated.predict(
+                request.model_dump(mode="json")
+            )
+            result = TrajectoryResult.model_validate(raw)
+        else:
+            loop = asyncio.get_event_loop()
+            result = await loop.run_in_executor(
+                None,
+                lambda: build_trajectory(
+                    bundle=self._bundle,
+                    patient_state=state,
+                    scenario=request.scenario,
+                    adapter=self._adapter,
+                    horizon_steps=request.horizon_steps,
+                    deterministic=True,
+                ),
+            )
         state.last_prediction_at = datetime.utcnow()
 
         return result
@@ -257,6 +294,31 @@ class WorldModelService:
     # ------------------------------------------------------------------
     # Counterfactual Simulation
     # ------------------------------------------------------------------
+
+    def _observations_from_state(self, patient_id: str) -> List:
+        """Rebuild request observations from live-ingested state (Kafka bridge)."""
+        from .schemas import ClinicalObservation
+
+        state = self._state_store.get(patient_id)
+        if not state or not state.history:
+            return []
+        out: List[ClinicalObservation] = []
+        for rec in state.history:
+            if rec.raw_obs is None:
+                continue
+            if isinstance(rec.raw_obs, ClinicalObservation):
+                out.append(rec.raw_obs)
+            else:
+                out.append(ClinicalObservation.model_validate(rec.raw_obs))
+        return out
+
+    def _merge_simulation_request(self, request: SimulationRequest) -> SimulationRequest:
+        if request.observation_history:
+            return request
+        server_obs = self._observations_from_state(request.patient_id)
+        if not server_obs:
+            return request
+        return request.model_copy(update={"observation_history": server_obs})
 
     async def run_simulation(
         self, request: SimulationRequest
@@ -267,6 +329,7 @@ class WorldModelService:
         """
         self._require_available()
 
+        request = self._merge_simulation_request(request)
         _, safety_warnings = validate_simulation_request(request)
 
         # Synchronise patient state from request observations
@@ -278,17 +341,23 @@ class WorldModelService:
                 static_features=request.static_features,
             )
 
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None,
-            lambda: run_simulation(
-                bundle=self._bundle,
-                patient_state=state,
-                scenarios=request.scenarios,
-                adapter=self._adapter,
-                horizon_steps=request.horizon_steps,
-            ),
-        )
+        if self._isolated:
+            raw = await self._isolated.simulate(
+                request.model_dump(mode="json")
+            )
+            result = SimulationResult.model_validate(raw)
+        else:
+            loop = asyncio.get_event_loop()
+            result = await loop.run_in_executor(
+                None,
+                lambda: run_simulation(
+                    bundle=self._bundle,
+                    patient_state=state,
+                    scenarios=request.scenarios,
+                    adapter=self._adapter,
+                    horizon_steps=request.horizon_steps,
+                ),
+            )
 
         # Attach safety warnings
         result.safety_warnings = safety_warnings + result.safety_warnings

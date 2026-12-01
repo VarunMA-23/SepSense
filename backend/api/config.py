@@ -31,15 +31,18 @@ class Settings(BaseSettings):
     cors_origins: List[str] = ["*"]  # Allow all origins (can be restricted via env var)
     max_recent_admissions: int = 50
 
-    # RAG Configuration (MongoDB Atlas + Gemini)
-    mongodb_connection_string: str = ""
-    mongodb_username: str = ""
-    mongodb_password: str = ""
-    mongodb_database: str = "sepsis_guidelines"
-    mongodb_collection: str = "guideline_chunks"
+    # RAG (local ChromaDB + Gemini)
     gemini_api_key: str = ""
     rag_enabled: bool = True
     rag_probability_threshold: float = 0.5
+    chroma_persist_directory: str = "_data/chroma_db"
+    chroma_collection_name: str = "sepsis_guidelines_minilm"
+    embedding_provider: str = "local"
+    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_dimension: int = 384
+    generation_model: str = "gemini-3.1-flash-lite"
+    retrieval_top_k: int = 5
+    retrieval_score_threshold: float = 0.7
 
     # Environment
     environment: str = "development"
@@ -92,16 +95,45 @@ class Settings(BaseSettings):
                 with open(path) as f:
                     rag_config = json.load(f)
                     rag_settings = {
-                        "mongodb_connection_string": rag_config.get("mongodb_connection_string", ""),
-                        "mongodb_username": rag_config.get("mongodb_username", ""),
-                        "mongodb_password": rag_config.get("mongodb_password", ""),
-                        "mongodb_database": rag_config.get("mongodb_database", "sepsis_guidelines"),
-                        "mongodb_collection": rag_config.get("mongodb_collection", "guideline_chunks"),
-                        "gemini_api_key": rag_config.get("gemini_api_key", ""),
-                        "rag_enabled": rag_config.get("rag_enabled", True),
-                        "rag_probability_threshold": rag_config.get("rag_probability_threshold", 0.5),
+                        k: rag_config[k]
+                        for k in (
+                            "gemini_api_key",
+                            "rag_enabled",
+                            "rag_probability_threshold",
+                            "chroma_persist_directory",
+                            "chroma_collection_name",
+                            "embedding_provider",
+                            "embedding_model",
+                            "embedding_dimension",
+                            "generation_model",
+                            "retrieval_top_k",
+                            "retrieval_score_threshold",
+                        )
+                        if k in rag_config
                     }
                 break
+
+        try:
+            from rag.config import load_rag_config
+
+            merged = load_rag_config()
+            for key in (
+                "gemini_api_key",
+                "rag_enabled",
+                "rag_probability_threshold",
+                "chroma_persist_directory",
+                "chroma_collection_name",
+                "embedding_provider",
+                "embedding_model",
+                "embedding_dimension",
+                "generation_model",
+                "retrieval_top_k",
+                "retrieval_score_threshold",
+            ):
+                if key in merged and merged[key] not in (None, ""):
+                    rag_settings[key] = merged[key]
+        except Exception as exc:
+            logger.debug("RAG env merge skipped: %s", exc)
 
         # Map JSON config to Settings
         return cls(
@@ -120,15 +152,41 @@ def get_settings() -> Settings:
 
     # When PORT is set, read settings from environment variables
     if os.getenv("PORT"):
-        # Production: load from environment variables
-        return Settings()
+        base = Settings()
     else:
         # Development: load from _data/kafka_config.json when available
         try:
-            return Settings.load_from_kafka_config()
+            base = Settings.load_from_kafka_config()
         except FileNotFoundError as exc:
             logger.warning("%s Falling back to environment settings.", exc)
-            return Settings()
+            base = Settings()
+
+    try:
+        from rag.config import load_rag_config
+
+        merged = load_rag_config()
+        return base.model_copy(
+            update={
+                k: merged[k]
+                for k in (
+                    "gemini_api_key",
+                    "rag_enabled",
+                    "rag_probability_threshold",
+                    "chroma_persist_directory",
+                    "chroma_collection_name",
+                    "embedding_provider",
+                    "embedding_model",
+                    "embedding_dimension",
+                    "generation_model",
+                    "retrieval_top_k",
+                    "retrieval_score_threshold",
+                )
+                if k in merged and (merged[k] is not None and merged[k] != "")
+            }
+        )
+    except Exception as exc:
+        logger.debug("RAG settings merge failed: %s", exc)
+        return base
 
 
 settings = get_settings()

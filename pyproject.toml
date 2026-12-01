@@ -35,10 +35,10 @@ dependencies = [
     "seaborn>=0.13.0",
     "google-cloud-bigquery>=3.14.0",
     "pyarrow>=14.0.0",
-    # RAG dependencies (MongoDB + Gemini)
-    "google-genai>=0.2.0",  # Modern Gemini SDK (embeddings + generation)
-    "pymongo>=4.6.0",        # MongoDB Atlas client
-    "dnspython>=2.4.0",      # Required for MongoDB SRV connections
+    # RAG dependencies (local embeddings + Gemini generation)
+    "google-genai>=0.2.0",  # Gemini SDK for recommendation generation only
+    "sentence-transformers>=3.0.0",
+    "chromadb>=0.5.0",       # Local vector store for RAG
     "pdfplumber>=0.11.0",    # PDF text extraction
     "torch>=2.15.0",
 ]

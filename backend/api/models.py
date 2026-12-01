@@ -340,7 +340,7 @@ class ClinicalRecommendation(BaseModel):
     evidence_sources: List[EvidenceSource]  # Source citations
 
     # Metadata
-    model_version: str = "gemini-2.0-flash-001"
+    model_version: str = "gemini-3.1-flash-lite"
     generation_time_ms: int  # Time to generate
 
     class Config:
@@ -384,7 +384,7 @@ class ClinicalRecommendation(BaseModel):
                         "relevance_score": 0.92
                     }
                 ],
-                "model_version": "gemini-2.0-flash-001",
+                "model_version": "gemini-3.1-flash-lite",
                 "generation_time_ms": 2500
             }
         }

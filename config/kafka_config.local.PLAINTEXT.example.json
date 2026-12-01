@@ -3,5 +3,6 @@
   "sasl_username": "",
   "sasl_password": "",
   "sasl_mechanism": "PLAIN",
-  "security_protocol": "PLAINTEXT"
+  "security_protocol": "PLAINTEXT",
+  "consumer_offset_reset": "latest"
 }
