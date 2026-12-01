@@ -16,6 +16,8 @@
 
 Format: `prefix: short description` (e.g. `unbreak: resolve API timeout issue`).
 
+CI also accepts conventional aliases (`fix`, `feat`, `chore`, `docs`, `test`, `ci`) so PR checks align with typical commit habits.
+
 ## Local pre-commit hooks
 
 ```bash
