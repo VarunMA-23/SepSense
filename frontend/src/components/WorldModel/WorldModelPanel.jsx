@@ -112,13 +112,14 @@ function buildStaticFeatures(patient) {
 // Main component
 // ============================================================
 
-export default function WorldModelPanel({ patient, onClose }) {
+export default function WorldModelPanel({ patient, onClose, defaultEngine = 'world-model' }) {
   const patientId = patient?.patient?.subject_id;
+  const [engine, setEngine] = useState(defaultEngine);
 
   const {
     status, simulation, loading, error,
     fetchStatus, runSimulation,
-  } = useWorldModel(patientId);
+  } = useWorldModel(patientId, engine);
 
   const [horizonSteps, setHorizonSteps]   = useState(6);
   const [activeScenario, setActiveScenario] = useState('baseline');
@@ -181,14 +182,32 @@ export default function WorldModelPanel({ patient, onClose }) {
       <div className="wm-panel__header">
         <div className="wm-panel__title-row">
           <h3 className="wm-panel__title">
-            Patient Future Intelligence
+            {engine === 'encoder-simulator'
+              ? 'Encoder Simulator (SepDreamer AFI + RSSM)'
+              : 'Patient Future Intelligence (GRU World Model)'}
             <span className="wm-simulation-badge">SIMULATED PREDICTIONS</span>
           </h3>
-          {onClose && (
-            <button className="wm-panel__close" onClick={onClose} aria-label="Close">
-              ×
+          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <button
+              type="button"
+              className={`wm-btn ${engine === 'world-model' ? 'wm-btn--primary' : ''}`}
+              onClick={() => setEngine('world-model')}
+            >
+              GRU World Model
             </button>
-          )}
+            <button
+              type="button"
+              className={`wm-btn ${engine === 'encoder-simulator' ? 'wm-btn--primary' : ''}`}
+              onClick={() => setEngine('encoder-simulator')}
+            >
+              Encoder Simulator
+            </button>
+            {onClose && (
+              <button className="wm-panel__close" onClick={onClose} aria-label="Close">
+                ×
+              </button>
+            )}
+          </div>
         </div>
         <p className="wm-panel__disclaimer">
           ⚠ All outputs below are model-generated simulations, not clinical measurements.

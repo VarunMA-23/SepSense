@@ -27,8 +27,9 @@ function formatApiError(data, fallback) {
   return fallback;
 }
 
-export const useWorldModel = (patientId) => {
+export const useWorldModel = (patientId, engine = 'world-model') => {
   const patientKey = patientId != null && patientId !== '' ? String(patientId) : null;
+  const routePrefix = engine === 'encoder-simulator' ? 'encoder-simulator' : 'world-model';
   const [status, setStatus]           = useState(null);
   const [simulation, setSimulation]   = useState(null);
   const [loading, setLoading]         = useState(false);
@@ -40,7 +41,7 @@ export const useWorldModel = (patientId) => {
     setSimulation(null);
     setError(null);
     return undefined;
-  }, [patientKey]);
+  }, [patientKey, routePrefix]);
 
   useEffect(() => () => {
     if (abortRef.current) {
@@ -54,7 +55,7 @@ export const useWorldModel = (patientId) => {
   const fetchStatus = useCallback(async () => {
     if (!patientKey) return;
     try {
-      const res = await fetch(`${API}/api/patients/${patientKey}/world-model/status`);
+      const res = await fetch(`${API}/api/patients/${patientKey}/${routePrefix}/status`);
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         throw new Error(formatApiError(data, `Status ${res.status}`));
@@ -65,7 +66,7 @@ export const useWorldModel = (patientId) => {
     } catch (err) {
       setError(err.message);
     }
-  }, [patientKey]);
+  }, [patientKey, routePrefix]);
 
   // -------------------------------------------------------------------------
   // Run counterfactual simulation
@@ -113,7 +114,7 @@ export const useWorldModel = (patientId) => {
       };
 
       const res = await fetch(
-        `${API}/api/patients/${patientKey}/world-model/simulate`,
+        `${API}/api/patients/${patientKey}/${routePrefix}/simulate`,
         {
           method:  'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -145,7 +146,7 @@ export const useWorldModel = (patientId) => {
       clearTimeout(timeoutId);
       setLoading(false);
     }
-  }, [patientKey]);
+  }, [patientKey, routePrefix]);
 
   // -------------------------------------------------------------------------
   // Retrieve a cached simulation by ID
@@ -155,7 +156,7 @@ export const useWorldModel = (patientId) => {
     setLoading(true);
     try {
       const res = await fetch(
-        `${API}/api/patients/${patientKey}/world-model/simulations/${simulationId}`
+        `${API}/api/patients/${patientKey}/${routePrefix}/simulations/${simulationId}`
       );
       if (!res.ok) throw new Error(`Not found (${res.status})`);
       const data = await res.json();

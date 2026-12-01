@@ -31,6 +31,7 @@ from ml.world_model.schemas import (
     ScenarioComparison,
 )
 from ml.world_model.service import WorldModelService
+from ml.world_model.encoder_simulator import EncoderSimulatorService
 
 logger = logging.getLogger(__name__)
 
@@ -38,12 +39,19 @@ router = APIRouter(prefix="/api/patients", tags=["World Model"])
 
 # The service instance is injected via dependency; the app sets it at startup.
 _service_instance: Optional[WorldModelService] = None
+_encoder_sim_instance: Optional[EncoderSimulatorService] = None
 
 
 def set_service(service: WorldModelService) -> None:
     """Called once at application startup to register the service."""
     global _service_instance
     _service_instance = service
+
+
+def set_encoder_simulator(service: EncoderSimulatorService) -> None:
+    """Called once at application startup to register the Encoder Simulator service."""
+    global _encoder_sim_instance
+    _encoder_sim_instance = service
 
 
 def get_service() -> WorldModelService:
@@ -53,6 +61,15 @@ def get_service() -> WorldModelService:
             detail="World Model service not initialized."
         )
     return _service_instance
+
+
+def get_encoder_simulator() -> EncoderSimulatorService:
+    if _encoder_sim_instance is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Encoder Simulator service not initialized."
+        )
+    return _encoder_sim_instance
 
 
 # ---------------------------------------------------------------------------
@@ -234,3 +251,94 @@ async def compare_scenarios(
     if result.patient_id != patient_id:
         raise HTTPException(status_code=403, detail="Forbidden.")
     return result.comparisons
+
+
+# ---------------------------------------------------------------------------
+# Encoder Simulator (SepDreamer AFI + RSSM) endpoints
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/{patient_id}/encoder-simulator/status",
+    response_model=WorldModelStatus,
+    summary="Encoder Simulator (SepDreamer AFI+RSSM) availability and readiness",
+)
+async def encoder_simulator_status(
+    patient_id: str = Path(..., description="Patient subject_id"),
+    service: EncoderSimulatorService = Depends(get_encoder_simulator),
+) -> WorldModelStatus:
+    return service.get_status(patient_id)
+
+
+@router.post(
+    "/{patient_id}/encoder-simulator/predict",
+    response_model=TrajectoryResult,
+    summary="Generate a future trajectory using Encoder Simulator (SepDreamer)",
+)
+async def encoder_simulator_predict(
+    patient_id: str = Path(...),
+    request: TrajectoryRequest = ...,
+    service: EncoderSimulatorService = Depends(get_encoder_simulator),
+) -> TrajectoryResult:
+    if patient_id != request.patient_id:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Path patient_id='{patient_id}' does not match request.patient_id='{request.patient_id}'.",
+        )
+    if not service.is_available:
+        raise HTTPException(status_code=503, detail="Encoder Simulator not available.")
+    try:
+        return await service.predict_trajectory(request)
+    except SafetyViolation as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.error("Encoder Simulator predict failed: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Inference error: {exc}")
+
+
+@router.post(
+    "/{patient_id}/encoder-simulator/simulate",
+    response_model=SimulationResult,
+    summary="Run counterfactual scenario simulation using Encoder Simulator (SepDreamer)",
+)
+async def encoder_simulator_simulate(
+    patient_id: str = Path(...),
+    request: SimulationRequest = ...,
+    service: EncoderSimulatorService = Depends(get_encoder_simulator),
+) -> SimulationResult:
+    if patient_id != request.patient_id:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Path patient_id='{patient_id}' does not match request.patient_id='{request.patient_id}'.",
+        )
+    if not service.is_available:
+        raise HTTPException(status_code=503, detail="Encoder Simulator not available.")
+    try:
+        return await service.run_simulation(request)
+    except SafetyViolation as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.error("Encoder Simulator simulation failed: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Simulation error: {exc}")
+
+
+@router.get(
+    "/{patient_id}/encoder-simulator/simulations/{simulation_id}",
+    response_model=SimulationResult,
+    summary="Retrieve a cached Encoder Simulator run",
+)
+async def get_encoder_simulation(
+    patient_id: str = Path(...),
+    simulation_id: str = Path(...),
+    service: EncoderSimulatorService = Depends(get_encoder_simulator),
+) -> SimulationResult:
+    result = service.get_simulation(simulation_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Simulation '{simulation_id}' not found.")
+    if result.patient_id != patient_id:
+        raise HTTPException(status_code=403, detail="Forbidden.")
+    return result

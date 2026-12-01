@@ -107,6 +107,14 @@ export function PatientMonitorDetail({ patient, endTime, onClose }) {
           <button
             type="button"
             role="tab"
+            className={detailTab === 'encoder-simulator' ? 'active' : ''}
+            onClick={() => setDetailTab('encoder-simulator')}
+          >
+            Encoder Simulator
+          </button>
+          <button
+            type="button"
+            role="tab"
             className={detailTab === 'copilot' ? 'active' : ''}
             onClick={() => setDetailTab('copilot')}
           >
@@ -115,7 +123,9 @@ export function PatientMonitorDetail({ patient, endTime, onClose }) {
         </div>
 
         {detailTab === 'world-model' ? (
-          <WorldModelPanel key={patient.patient?.subject_id} patient={patient} />
+          <WorldModelPanel key={`wm-${patient.patient?.subject_id}`} patient={patient} defaultEngine="world-model" />
+        ) : detailTab === 'encoder-simulator' ? (
+          <WorldModelPanel key={`enc-${patient.patient?.subject_id}`} patient={patient} defaultEngine="encoder-simulator" />
         ) : detailTab === 'copilot' ? (
           <ClinicalCopilotPanel key={patient.patient?.subject_id} patient={patient} />
         ) : (

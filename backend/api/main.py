@@ -45,10 +45,15 @@ preload_streaming_ml_artifacts()
 
 from .unified_consumer import UnifiedConsumer
 from .world_model_bridge import StreamingWorldModelBridge
-from .world_model_routes import router as wm_router, set_service as wm_set_service
+from .world_model_routes import (
+    router as wm_router,
+    set_service as wm_set_service,
+    set_encoder_simulator as wm_set_encoder_simulator,
+)
 from .copilot_bridge import StreamingCopilotBridge
 from .copilot_routes import router as copilot_router, set_copilot_services
 from ml.world_model.service import WorldModelService
+from ml.world_model.encoder_simulator import EncoderSimulatorService
 from rag.patient_context import PatientContextEngine
 from rag.clinical_copilot import ClinicalCopilotService
 
@@ -68,6 +73,7 @@ logger = logging.getLogger(__name__)
 # Global unified consumer instance
 unified_consumer: UnifiedConsumer = None
 world_model_service: WorldModelService = None
+encoder_simulator_service: EncoderSimulatorService = None
 world_model_bridge: StreamingWorldModelBridge = None
 patient_context_engine: PatientContextEngine = None
 clinical_copilot_service: ClinicalCopilotService = None
@@ -87,7 +93,7 @@ class SimulationConfig(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan - startup and shutdown"""
-    global unified_consumer, world_model_service, world_model_bridge
+    global unified_consumer, world_model_service, encoder_simulator_service, world_model_bridge
     global patient_context_engine, clinical_copilot_service, copilot_bridge
     logger.info("Starting Sepsense Backend API (Consumer Service)...")
 
@@ -114,6 +120,21 @@ async def lifespan(app: FastAPI):
                 "⚠️  World Model service failed to initialize: %s. Continuing without World Model.",
                 wm_exc,
             )
+
+        # Initialize SepDreamer Encoder Simulator (shares state store with WorldModelService)
+        encoder_simulator_service = EncoderSimulatorService(
+            shared_state_store=world_model_service._state_store
+        )
+        try:
+            await encoder_simulator_service.initialize()
+            wm_set_encoder_simulator(encoder_simulator_service)
+            if encoder_simulator_service.is_available:
+                logger.info("✅ Encoder Simulator (SepDreamer) loaded")
+            else:
+                logger.info("ℹ️  Encoder Simulator checkpoint not found (optional)")
+        except Exception as enc_exc:
+            wm_set_encoder_simulator(encoder_simulator_service)
+            logger.warning("⚠️  Encoder Simulator failed to initialize: %s", enc_exc)
 
         logger.info("Initializing unified Kafka consumer...")
         unified_consumer = UnifiedConsumer(settings)
