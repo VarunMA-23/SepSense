@@ -11,12 +11,17 @@ import { useState, useRef, useEffect } from 'react';
 import * as d3 from 'd3';
 import './PatientDetailPanel.css';
 import { useRecommendations } from '../../hooks/useRecommendations';
+import WorldModelPanel from '../WorldModel/WorldModelPanel';
+import '../WorldModel/WorldModelPanel.css';
+import '../WorldModel/TrajectoryChart.css';
+import '../WorldModel/WorldModelStyles.css';
 
 const PatientDetailPanel = ({ patient, icuStays = [], onClose, chartevents = [] }) => {
   const { getRecommendationForAlert } = useRecommendations();
   const [selectedIcuIndex, setSelectedIcuIndex] = useState(null);
   const [currentBatchIndex, setCurrentBatchIndex] = useState(0);
   const [labsCollapsed, setLabsCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useState('clinical');  // 'clinical' | 'future'
 
   // Group labs by timestamp (batch)
   const labBatches = [];
@@ -103,7 +108,41 @@ const PatientDetailPanel = ({ patient, icuStays = [], onClose, chartevents = [] 
       {/* Close button */}
       <button className="panel-close-btn" onClick={onClose}>×</button>
 
-      {/* Row 1: Demographics */}
+      {/* Tab switcher */}
+      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.75rem', paddingRight: '2rem' }}>
+        <button
+          onClick={() => setActiveTab('clinical')}
+          style={{
+            padding: '4px 14px', borderRadius: '999px', border: '1px solid',
+            fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer',
+            background: activeTab === 'clinical' ? '#1d4ed8' : '#fff',
+            color:      activeTab === 'clinical' ? '#fff' : '#374151',
+            borderColor: activeTab === 'clinical' ? '#1d4ed8' : '#d1d5db',
+          }}
+        >
+          Clinical Timeline
+        </button>
+        <button
+          onClick={() => setActiveTab('future')}
+          style={{
+            padding: '4px 14px', borderRadius: '999px', border: '1px solid',
+            fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer',
+            background: activeTab === 'future' ? '#7c3aed' : '#fff',
+            color:      activeTab === 'future' ? '#fff' : '#374151',
+            borderColor: activeTab === 'future' ? '#7c3aed' : '#d1d5db',
+          }}
+        >
+          Patient Future Intelligence ✦
+        </button>
+      </div>
+
+      {/* World Model panel */}
+      {activeTab === 'future' && (
+        <WorldModelPanel patient={patient} />
+      )}
+
+      {/* Clinical timeline (original content) — hidden when future tab active */}
+      {activeTab === 'clinical' && (<>
       <div className="panel-section">
         <h3>Patient {patient.patient.subject_id} • {patient.patient.age || '?'}y {patient.patient.gender || '?'} • {patient.admissions.length > 0 ? patient.admissions[0].admission.type : 'No admission'} • {patient.labs.length} Labs</h3>
 
@@ -869,6 +908,7 @@ const SepsisRiskChart = ({ alerts, formatFullDateTime, subjectId, getRecommendat
           </div>
         </div>
       )}
+      </>)}
     </div>
   );
 };

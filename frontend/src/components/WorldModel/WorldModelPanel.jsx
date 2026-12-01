@@ -1,0 +1,260 @@
+/**
+ * WorldModelPanel – Clinical World Model integration panel
+ *
+ * Displays:
+ *   A. Predicted Patient Trajectory (chart: historical + predicted)
+ *   B. Counterfactual Scenario Comparison
+ *   C. Future Deterioration Signals
+ *   D. Model Confidence / Data Quality
+ *   E. Simulation Controls
+ *
+ * All outputs are labelled as SIMULATED PREDICTIONS.
+ * No predicted values are mixed into the actual patient timeline.
+ */
+
+import { useState, useEffect, useCallback } from 'react';
+import { useWorldModel } from '../../hooks/useWorldModel';
+import { TrajectoryChart } from './TrajectoryChart';
+import { DeteriorationSignals } from './DeteriorationSignals';
+import { ScenarioComparison } from './ScenarioComparison';
+import { InputQualityBadge } from './InputQualityBadge';
+import { SimulationControls } from './SimulationControls';
+import './WorldModelPanel.css';
+
+/**
+ * Build observation history from a patient's chartevents and labs.
+ * Maps SepSense data into ClinicalObservation schema.
+ */
+function buildObservationHistory(patient) {
+  if (!patient) return [];
+
+  // Collect time-stamped observations from chartevents
+  const obsByTime = new Map();
+
+  // Process chartevents (vitals)
+  const LABEL_MAP = {
+    'heart rate':                              'heart_rate',
+    'respiratory rate':                        'resp_rate',
+    'o2 saturation pulseoxymetry':             'spo2',
+    'o2 saturation':                           'spo2',
+    'temperature fahrenheit':                  'temperature',
+    'temperature celsius':                     'temperature',
+    'non invasive blood pressure systolic':    'sbp',
+    'arterial blood pressure systolic':        'sbp',
+    'non invasive blood pressure diastolic':   'dbp',
+    'arterial blood pressure diastolic':       'dbp',
+    'non invasive blood pressure mean':        'map',
+    'arterial blood pressure mean':            'map',
+    'gcs total':                               'gcs_total',
+    'glascow coma scale total':                'gcs_total',
+  };
+
+  Object.values(patient.chartevents || {}).forEach((ce) => {
+    const featureName = LABEL_MAP[(ce.label || '').toLowerCase()];
+    if (!featureName) return;
+    (ce.values || []).forEach(({ time, value_numeric }) => {
+      if (value_numeric == null || !time) return;
+      const obs = obsByTime.get(time) || { timestamp: time };
+      obs[featureName] = value_numeric;
+      obsByTime.set(time, obs);
+    });
+  });
+
+  // Process labs
+  const LAB_MAP = {
+    'creatinine':     'creatinine',
+    'lactate':        null,  // lactate not in SepSense schema yet — skip
+    'platelet count': 'platelets',
+    'platelets':      'platelets',
+    'bilirubin, total': 'bilirubin',
+    'pco2':           'paco2',
+  };
+
+  (patient.labs || []).forEach((lab) => {
+    const featureName = LAB_MAP[(lab.lab?.test_name || '').toLowerCase()];
+    if (!featureName) return;
+    const time = lab.event_time;
+    if (!time || lab.lab?.value_numeric == null) return;
+    const obs = obsByTime.get(time) || { timestamp: time };
+    obs[featureName] = lab.lab.value_numeric;
+    obsByTime.set(time, obs);
+  });
+
+  return Array.from(obsByTime.values())
+    .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp))
+    .slice(-12);  // last 12 steps (48h equivalent)
+}
+
+function buildStaticFeatures(patient) {
+  return {
+    age:    patient?.patient?.age    ?? null,
+    gender: patient?.patient?.gender ?? null,
+    charlson_comorbidity_index: null,  // not available in SepSense streaming
+  };
+}
+
+// ============================================================
+// Main component
+// ============================================================
+
+export default function WorldModelPanel({ patient, onClose }) {
+  const patientId = patient?.patient?.subject_id;
+
+  const {
+    status, simulation, loading, error,
+    fetchStatus, runSimulation,
+  } = useWorldModel(patientId);
+
+  const [horizonSteps, setHorizonSteps]   = useState(6);
+  const [activeScenario, setActiveScenario] = useState('baseline');
+  const [hasRun, setHasRun]               = useState(false);
+
+  // Fetch status on mount
+  useEffect(() => {
+    if (patientId) fetchStatus();
+  }, [patientId, fetchStatus]);
+
+  const handleRunSimulation = useCallback(async () => {
+    const obsHistory  = buildObservationHistory(patient);
+    const staticFeats = buildStaticFeatures(patient);
+    await runSimulation({
+      observationHistory: obsHistory,
+      staticFeatures:     staticFeats,
+      horizonSteps,
+    });
+    setHasRun(true);
+  }, [patient, horizonSteps, runSimulation]);
+
+  // -------------------------------------------------------------------------
+  // Derived data
+  // -------------------------------------------------------------------------
+  const trajectories = simulation?.trajectories || [];
+  const activeTrajectory = trajectories.find(
+    (t) => t.scenario?.name === activeScenario
+  ) || trajectories[0];
+
+  const comparisons = simulation?.comparisons || [];
+  const signals = activeTrajectory?.deterioration_signals || [];
+  const inputQuality = simulation?.input_quality || status?.input_quality;
+
+  // -------------------------------------------------------------------------
+  // Render
+  // -------------------------------------------------------------------------
+  if (!patientId) return null;
+
+  return (
+    <div className="wm-panel" role="region" aria-label="Patient Future Intelligence">
+      {/* Header */}
+      <div className="wm-panel__header">
+        <div className="wm-panel__title-row">
+          <h3 className="wm-panel__title">
+            Patient Future Intelligence
+            <span className="wm-simulation-badge">SIMULATED PREDICTIONS</span>
+          </h3>
+          {onClose && (
+            <button className="wm-panel__close" onClick={onClose} aria-label="Close">
+              ×
+            </button>
+          )}
+        </div>
+        <p className="wm-panel__disclaimer">
+          ⚠ All outputs below are model-generated simulations, not clinical measurements.
+          Never use these predictions as the sole basis for treatment decisions.
+        </p>
+      </div>
+
+      {/* Controls */}
+      <SimulationControls
+        status={status}
+        loading={loading}
+        horizonSteps={horizonSteps}
+        onHorizonChange={setHorizonSteps}
+        onRun={handleRunSimulation}
+        scenarios={trajectories.map((t) => t.scenario?.name)}
+        activeScenario={activeScenario}
+        onScenarioChange={setActiveScenario}
+      />
+
+      {/* Error */}
+      {error && (
+        <div className="wm-error" role="alert">
+          <strong>Error:</strong> {error}
+        </div>
+      )}
+
+      {/* Loading */}
+      {loading && (
+        <div className="wm-loading" aria-live="polite">
+          Running simulation…
+        </div>
+      )}
+
+      {/* Input Quality */}
+      {inputQuality && (
+        <InputQualityBadge quality={inputQuality} />
+      )}
+
+      {/* Safety warnings */}
+      {simulation?.safety_warnings?.length > 0 && (
+        <div className="wm-safety-warnings">
+          {simulation.safety_warnings.map((w, i) => (
+            <div key={i} className="wm-safety-warning">{w}</div>
+          ))}
+        </div>
+      )}
+
+      {/* Trajectory Chart */}
+      {hasRun && activeTrajectory && !loading && (
+        <section className="wm-section">
+          <h4 className="wm-section__title">
+            Predicted Trajectory — <em>{activeScenario}</em> scenario
+          </h4>
+          <TrajectoryChart trajectory={activeTrajectory} />
+        </section>
+      )}
+
+      {/* Scenario Comparison */}
+      {hasRun && comparisons.length > 0 && !loading && (
+        <section className="wm-section">
+          <h4 className="wm-section__title">Scenario Comparison vs Baseline</h4>
+          <ScenarioComparison comparisons={comparisons} />
+        </section>
+      )}
+
+      {/* Deterioration Signals */}
+      {hasRun && signals.length > 0 && !loading && (
+        <section className="wm-section">
+          <h4 className="wm-section__title">Predicted Deterioration Signals</h4>
+          <DeteriorationSignals signals={signals} />
+        </section>
+      )}
+
+      {/* Outcome prediction */}
+      {hasRun && activeTrajectory?.predicted_outcome && !loading && (
+        <section className="wm-section wm-outcome">
+          <h4 className="wm-section__title">Predicted 90-day Outcome</h4>
+          <div className={`wm-outcome__badge wm-outcome--${activeTrajectory.predicted_outcome}`}>
+            {activeTrajectory.predicted_outcome === 'death'
+              ? `Elevated mortality risk (${(activeTrajectory.predicted_mortality_probability * 100).toFixed(1)}%)`
+              : `Survival likely (${((1 - activeTrajectory.predicted_mortality_probability) * 100).toFixed(1)}%)`
+            }
+          </div>
+          <p className="wm-outcome__caveat">
+            90-day mortality prediction from the World Model.
+            This is a research-grade estimate, not a clinical prognosis.
+          </p>
+        </section>
+      )}
+
+      {/* Empty state */}
+      {!hasRun && !loading && !error && (
+        <div className="wm-empty">
+          <p>Run a simulation to see predicted future trajectories for this patient.</p>
+          <p className="wm-empty__sub">
+            Requires at least one recent vital-sign observation.
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

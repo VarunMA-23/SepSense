@@ -1,0 +1,51 @@
+/* Trajectory Chart */
+
+.traj-chart-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.traj-feature-chart {
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 0.5rem 0.75rem 0.25rem;
+}
+
+.traj-feature-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #374151;
+  margin-bottom: 0.25rem;
+}
+.traj-unit { font-weight: 400; color: #6b7280; }
+
+.traj-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.traj-chart-legend {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.72rem;
+  color: #6b7280;
+  margin-top: 0.25rem;
+  align-items: center;
+}
+.traj-legend-hist { font-weight: 500; }
+.traj-legend-pred { font-style: italic; }
+
+.traj-chart-sim-note {
+  margin-left: auto;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 999px;
+}

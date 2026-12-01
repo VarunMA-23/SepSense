@@ -1,0 +1,171 @@
+/* Shared styles for WorldModel sub-components */
+
+/* InputQualityBadge */
+.iq-badge {
+  border-radius: 8px;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.78rem;
+  margin-top: 0.75rem;
+}
+.iq-badge--ok   { background: #f0fdf4; border: 1px solid #bbf7d0; }
+.iq-badge--warn { background: #fff7ed; border: 1px solid #fed7aa; }
+
+.iq-badge__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.4rem;
+}
+.iq-badge__label { font-weight: 600; color: #374151; }
+.iq-status--ok   { color: #15803d; font-weight: 600; }
+.iq-status--warn { color: #c2410c; font-weight: 600; }
+
+.iq-badge__stats {
+  display: flex;
+  gap: 1rem;
+  color: #4b5563;
+  flex-wrap: wrap;
+}
+.iq-badge__warnings {
+  margin: 0.4rem 0 0;
+  padding: 0 0 0 1.1em;
+  color: #92400e;
+  font-size: 0.72rem;
+}
+.iq-badge__warnings li { margin-bottom: 0.2rem; }
+
+/* Deterioration signals */
+.det-signals { display: flex; flex-direction: column; gap: 0.5rem; }
+.det-signal {
+  border-radius: 8px;
+  padding: 0.65rem 0.9rem;
+  font-size: 0.78rem;
+  border: 1px solid;
+}
+.det-critical { background: #fef2f2; border-color: #fecaca; color: #7f1d1d; }
+.det-high     { background: #fff7ed; border-color: #fed7aa; color: #7c2d12; }
+.det-moderate { background: #fefce8; border-color: #fde68a; color: #713f12; }
+.det-low      { background: #f0fdf4; border-color: #bbf7d0; color: #14532d; }
+
+.det-signal__header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 0.3rem;
+}
+.det-signal__var      { font-weight: 600; }
+.det-signal__severity { font-weight: 700; text-transform: uppercase; font-size: 0.7rem; }
+.det-signal__body     { display: flex; flex-wrap: wrap; gap: 0.75rem; color: inherit; }
+.det-signal__time, .det-signal__consec { opacity: 0.75; }
+.det-signal__caveat {
+  margin-top: 0.3rem;
+  font-size: 0.68rem;
+  opacity: 0.65;
+  font-style: italic;
+}
+
+/* Scenario Comparison */
+.sc-wrap { overflow-x: auto; }
+.sc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+.sc-table th, .sc-table td {
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+  border-bottom: 1px solid #f3f4f6;
+}
+.sc-table th { font-weight: 600; color: #374151; background: #f9fafb; }
+
+.sc-delta        { font-family: monospace; }
+.sc-delta--better { color: #15803d; }
+.sc-delta--worse  { color: #b91c1c; }
+.sc-delta--neutral { color: #6b7280; }
+.sc-na { color: #9ca3af; }
+
+.sc-relative            { font-weight: 600; font-size: 0.75rem; }
+.sc-relative--better    { color: #15803d; }
+.sc-relative--worse     { color: #b91c1c; }
+.sc-relative--similar   { color: #6b7280; }
+
+.sc-caveat {
+  font-size: 0.68rem;
+  color: #9ca3af;
+  margin-top: 0.4rem;
+  font-style: italic;
+}
+
+/* Simulation Controls */
+.sc-controls { display: flex; flex-direction: column; gap: 0.75rem; }
+.sc-controls__status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+}
+.sc-model-dot {
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.sc-model-dot--ok  { background: #22c55e; }
+.sc-model-dot--err { background: #ef4444; }
+.sc-model-label { font-weight: 500; color: #374151; }
+.sc-obs-count { color: #9ca3af; font-size: 0.72rem; margin-left: auto; }
+
+.sc-controls__row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.sc-controls__label {
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: #6b7280;
+  min-width: 110px;
+}
+
+.sc-horizon-pills, .sc-scenario-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.sc-horizon-pill, .sc-scenario-tab {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid #d1d5db;
+  background: #fff;
+  color: #374151;
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.sc-horizon-pill:hover, .sc-scenario-tab:hover {
+  background: #f3f4f6;
+}
+.sc-horizon-pill--active, .sc-scenario-tab--active {
+  background: #1d4ed8;
+  color: #fff;
+  border-color: #1d4ed8;
+}
+
+.sc-run-btn {
+  padding: 0.5rem 1.25rem;
+  background: #1d4ed8;
+  color: #fff;
+  border: none;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s;
+  align-self: flex-start;
+}
+.sc-run-btn:hover:not(:disabled) { background: #1e40af; }
+.sc-run-btn:disabled {
+  background: #93c5fd;
+  cursor: not-allowed;
+}

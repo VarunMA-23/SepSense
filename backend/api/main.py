@@ -31,6 +31,10 @@ import anyio._core._synchronization
 from .config import settings
 from .unified_consumer import UnifiedConsumer
 
+# World Model integration
+from ml.world_model.service import WorldModelService
+from .world_model_routes import router as wm_router, set_service as wm_set_service
+
 # Producer service client
 import requests
 import os
@@ -47,6 +51,9 @@ logger = logging.getLogger(__name__)
 # Global unified consumer instance
 unified_consumer: UnifiedConsumer = None
 
+# Global World Model service instance
+world_model_service: WorldModelService = None
+
 
 # Pydantic model for simulation configuration
 class SimulationConfig(BaseModel):
@@ -61,7 +68,7 @@ class SimulationConfig(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan - startup and shutdown"""
-    global unified_consumer
+    global unified_consumer, world_model_service
     logger.info("Starting Sepsense Backend API (Consumer Service)...")
 
     try:
@@ -74,6 +81,18 @@ async def lifespan(app: FastAPI):
         logger.info(f"📡 Listening to topics: {settings.kafka_topic}, patient-labs, icu-admissions, patient-vitals")
         logger.info(f"🌐 CORS origins: {settings.cors_origins}")
         logger.info(f"🔗 Producer service URL: {PRODUCER_SERVICE_URL}")
+
+        # Initialize World Model service (non-blocking; failures are isolated)
+        try:
+            world_model_service = WorldModelService()
+            await world_model_service.initialize()
+            wm_set_service(world_model_service)
+            if world_model_service.is_available:
+                logger.info("✅ World Model service loaded successfully")
+            else:
+                logger.warning("⚠️  World Model service loaded but models unavailable (check checkpoints)")
+        except Exception as wm_exc:
+            logger.warning(f"⚠️  World Model service failed to initialize: {wm_exc}. Continuing without World Model.")
 
         yield
 
@@ -103,13 +122,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# World Model routes
+app.include_router(wm_router)
+
 
 @app.get("/")
 async def root():
     """API root endpoint"""
     return {
         "name": "Sepsense API",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "status": "running",
         "endpoints": {
             "health": "/health",
@@ -134,6 +156,13 @@ async def root():
             "simulation_start": "/api/simulation/start",
             "simulation_stop": "/api/simulation/stop",
             "simulation_status": "/api/simulation/status",
+            # World Model endpoints
+            "world_model_status": "/api/patients/{patient_id}/world-model/status",
+            "world_model_predict": "/api/patients/{patient_id}/world-model/predict",
+            "world_model_simulate": "/api/patients/{patient_id}/world-model/simulate",
+            "world_model_simulation": "/api/patients/{patient_id}/world-model/simulations/{simulation_id}",
+            "world_model_trajectory": "/api/patients/{patient_id}/world-model/trajectory",
+            "world_model_compare": "/api/patients/{patient_id}/world-model/simulations/{simulation_id}/compare",
         }
     }
 
