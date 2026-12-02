@@ -386,7 +386,7 @@ export function ClinicalCopilotPanel({ patient }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3>Ask Clinical Copilot (Patient {patientId})</h3>
               <span className="copilot-trend">
-                {status?.rag_generation_ready ? 'Gemini Ready' : 'Gemini Unavailable'}
+                {status?.rag_generation_ready ? 'LLM Ready' : 'LLM Unavailable'}
               </span>
             </div>
 

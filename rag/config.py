@@ -15,6 +15,7 @@ DEFAULT_PERSIST_DIR = "_data/chroma_db"
 DEFAULT_COLLECTION = "sepsis_guidelines_minilm"
 DEFAULT_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 DEFAULT_GENERATION_MODEL = "gemini-3.1-flash-lite"
+DEFAULT_GROQ_GENERATION_MODEL = "openai/gpt-oss-20b"
 DEFAULT_EMBEDDING_DIMENSION = 384
 DEFAULT_EMBEDDING_PROVIDER = "local"
 DEFAULT_CHUNK_SIZE = 700
@@ -51,8 +52,22 @@ def _apply_env_overrides(cfg: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(cfg)
 
     gemini = os.getenv("SEPSENSE_GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY")
+    groq = os.getenv("GROQ_API_KEY") or os.getenv("SEPSENSE_GROQ_API_KEY")
     if gemini:
-        out["gemini_api_key"] = gemini
+        if str(gemini).startswith("gsk_"):
+            groq = groq or gemini
+        else:
+            out["gemini_api_key"] = gemini
+    if groq:
+        out["groq_api_key"] = groq
+
+    provider = os.getenv("RAG_GENERATION_PROVIDER", "").strip().lower()
+    if provider:
+        out["generation_provider"] = provider
+    elif groq and not out.get("gemini_api_key"):
+        out["generation_provider"] = "groq"
+    elif out.get("gemini_api_key"):
+        out["generation_provider"] = out.get("generation_provider") or "gemini"
 
     for json_key, env_key in (
         ("chroma_persist_directory", "CHROMA_PERSIST_DIRECTORY"),
@@ -97,7 +112,14 @@ def load_rag_config() -> Dict[str, Any]:
     cfg.setdefault("chroma_collection_name", DEFAULT_COLLECTION)
     cfg.setdefault("embedding_provider", DEFAULT_EMBEDDING_PROVIDER)
     cfg.setdefault("embedding_model", DEFAULT_EMBEDDING_MODEL)
-    cfg.setdefault("generation_model", DEFAULT_GENERATION_MODEL)
+    if not cfg.get("generation_provider"):
+        cfg["generation_provider"] = (
+            "groq" if cfg.get("groq_api_key") and not cfg.get("gemini_api_key") else "gemini"
+        )
+    if cfg.get("generation_provider") == "groq":
+        cfg.setdefault("generation_model", DEFAULT_GROQ_GENERATION_MODEL)
+    else:
+        cfg.setdefault("generation_model", DEFAULT_GENERATION_MODEL)
     cfg.setdefault("embedding_dimension", DEFAULT_EMBEDDING_DIMENSION)
     cfg.setdefault("rag_enabled", True)
     cfg.setdefault("rag_probability_threshold", 0.5)
@@ -115,8 +137,10 @@ def rag_embedding_config_ready(cfg: Optional[Dict[str, Any]] = None) -> bool:
 
 
 def rag_generation_config_ready(cfg: Optional[Dict[str, Any]] = None) -> bool:
-    """Gemini LLM generation requires an API key."""
+    """LLM generation requires Groq or Gemini credentials."""
     cfg = cfg or load_rag_config()
+    if cfg.get("groq_api_key"):
+        return True
     return bool(cfg.get("gemini_api_key"))
 
 

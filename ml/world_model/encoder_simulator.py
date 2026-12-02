@@ -12,10 +12,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import pickle
 import sys
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
@@ -23,6 +24,7 @@ from uuid import uuid4
 import numpy as np
 import torch
 
+from .encoder_config import encoder_simulator_active
 from .deterioration import analyse_trajectory
 from .patient_state import WorldModelStateStore
 from .safety import MANDATORY_DISCLAIMER, validate_simulation_request, validate_trajectory_request
@@ -118,18 +120,55 @@ class EncoderSimulatorService:
         self._ckpt_path: Optional[Path] = None
         self._init_error: Optional[str] = None
         self._sim_cache: OrderedDict[str, SimulationResult] = OrderedDict()
+        self._init_lock = asyncio.Lock()
+        self._init_attempted = False
+        self._init_in_progress = False
+        self._sim_lock = asyncio.Lock()
 
     @property
     def is_available(self) -> bool:
         return self._wm is not None and len(self._feature_cols) > 0
 
+    @staticmethod
+    def _utc_now() -> datetime:
+        return datetime.now(timezone.utc)
+
+    @staticmethod
+    def _coerce_utc(ts: datetime) -> datetime:
+        if ts.tzinfo is None:
+            return ts.replace(tzinfo=timezone.utc)
+        return ts.astimezone(timezone.utc)
+
+    async def ensure_initialized(self) -> None:
+        """Load weights on first use (single flight; safe for startup + simulate)."""
+        if not encoder_simulator_active():
+            return
+        if self.is_available:
+            return
+        async with self._init_lock:
+            if self.is_available:
+                return
+            if self._init_attempted:
+                return
+            self._init_in_progress = True
+            try:
+                logger.info("Loading SepDreamer Encoder Simulator (wm_*.pt)…")
+                await asyncio.to_thread(self._load_sync)
+            except asyncio.CancelledError:
+                logger.info(
+                    "SepDreamer load interrupted (client disconnect); safe to retry on next Run"
+                )
+                raise
+            except Exception as exc:
+                self._init_attempted = True
+                self._init_error = str(exc)
+                logger.warning("EncoderSimulatorService unavailable: %s", exc)
+            finally:
+                self._init_in_progress = False
+
     async def initialize(self) -> None:
         """Load SepDreamer AFI + RSSM checkpoint and normalization stats."""
-        try:
-            await asyncio.to_thread(self._load_sync)
-        except Exception as exc:
-            self._init_error = str(exc)
-            logger.warning("EncoderSimulatorService unavailable: %s", exc)
+        await self.ensure_initialized()
 
     def _load_sync(self) -> None:
         ckpt_path = _find_latest_sepdreamer_checkpoint()
@@ -215,10 +254,18 @@ class EncoderSimulatorService:
         latest = history[-1]
         avail = [k for k in SEPSENSE_TO_SEPDREAMER if getattr(latest, k, None) is not None]
         missing = [k for k in SEPSENSE_TO_SEPDREAMER if k not in avail]
-        missing_frac = round(1.0 - (len(avail) / max(1, len(self._feature_cols))), 3)
-        now = datetime.utcnow()
-        oldest_hrs = round(max(0.0, (now - history[0].timestamp).total_seconds() / 3600.0), 2)
-        recent_hrs = round(max(0.0, (now - latest.timestamp).total_seconds() / 3600.0), 2)
+        denom = len(SEPSENSE_TO_SEPDREAMER)
+        missing_frac = round(1.0 - (len(avail) / denom), 3)
+        missing_frac = float(min(1.0, max(0.0, missing_frac)))
+        now = self._utc_now()
+        oldest_hrs = round(
+            max(0.0, (now - self._coerce_utc(history[0].timestamp)).total_seconds() / 3600.0),
+            2,
+        )
+        recent_hrs = round(
+            max(0.0, (now - self._coerce_utc(latest.timestamp)).total_seconds() / 3600.0),
+            2,
+        )
         return InputQualityReport(
             available_features=avail,
             missing_features=missing,
@@ -234,20 +281,45 @@ class EncoderSimulatorService:
 
     def get_status(self, patient_id: str) -> WorldModelStatus:
         warnings: List[str] = []
-        if not self.is_available:
-            warnings.append(self._init_error or "Encoder Simulator checkpoint not loaded.")
+        state = self._state_store.get(patient_id)
+        obs_count = state.observation_count if state else 0
+        last_obs = state.history[-1].timestamp if state and state.history else None
+
+        if self._init_in_progress:
+            warnings.append("Loading SepDreamer weights (CPU-heavy; may take 1–3 minutes on Mac)…")
+        elif not self.is_available:
+            if self._init_error:
+                warnings.append(self._init_error)
+            else:
+                warnings.append(
+                    "SepDreamer weights not loaded yet (loads on first Run simulation)."
+                )
+            history = (
+                [e.raw_obs for e in list(state.history)[-12:]]
+                if state and state.history
+                else []
+            )
+            quality = self._build_quality_report(history) if history else None
             return WorldModelStatus(
                 patient_id=patient_id,
                 model_available=False,
-                state_checkpoint_exists=False,
-                observation_count=0,
+                state_checkpoint_exists=state is not None,
+                observation_count=obs_count,
+                last_observation_at=last_obs,
+                missing_fraction=quality.missing_fraction if quality else None,
+                data_class=state.stream_data_class if state else None,
+                input_quality=quality,
                 warnings=warnings,
             )
 
         state = self._state_store.get(patient_id)
         obs_count = state.observation_count if state else 0
         last_obs = state.history[-1].timestamp if state and state.history else None
-        history = [e.raw_obs for e in state.history[-12:]] if state and state.history else []
+        history = (
+            [e.raw_obs for e in list(state.history)[-12:]]
+            if state and state.history
+            else []
+        )
         quality = self._build_quality_report(history) if history else None
 
         return WorldModelStatus(
@@ -286,11 +358,27 @@ class EncoderSimulatorService:
         if not history:
             state = self._state_store.get(request.patient_id)
             if state and state.history:
-                history = [entry.raw_obs for entry in state.history[-12:]]
+                history = [entry.raw_obs for entry in list(state.history)[-12:]]
                 request = request.model_copy(update={"observation_history": history})
 
         validate_simulation_request(request)
-        return await asyncio.to_thread(self._run_simulation_sync, request)
+        async with self._sim_lock:
+            logger.info(
+                "Encoder simulate start: patient=%s scenarios=%d horizon=%d",
+                request.patient_id,
+                len(request.scenarios),
+                request.horizon_steps,
+            )
+            t0 = time.monotonic()
+            try:
+                result = await asyncio.to_thread(self._run_simulation_sync, request)
+            finally:
+                logger.info(
+                    "Encoder simulate done: patient=%s in %.1fs",
+                    request.patient_id,
+                    time.monotonic() - t0,
+                )
+            return result
 
     def _encode_history(
         self,

@@ -267,7 +267,8 @@ class ClinicalCopilotService:
         context_engine: PatientContextEngine,
         vector_store: Optional[ChromaGuidelineStore] = None,
         embedding_service: Any = None,
-        gemini_client: Any = None,
+        llm_client: Any = None,
+        gemini_client: Any = None,  # deprecated: use llm_client
         world_model_service: Any = None,
         config: Optional[Dict[str, Any]] = None,
         llm_timeout_seconds: float = 25.0,
@@ -303,17 +304,19 @@ class ClinicalCopilotService:
                 logger.warning("Embedding service unavailable for Copilot: %s", exc)
                 self.embedding_service = None
 
-        self.gemini_client = gemini_client
-        if self.gemini_client is None and rag_generation_config_ready(self.config):
-            try:
-                from google import genai
+        from rag.llm_generation import LLMGenerationClient
 
-                self.gemini_client = genai.Client(
-                    api_key=self.config["gemini_api_key"]
-                )
+        self.llm_client = llm_client or gemini_client
+        if self.llm_client is None and rag_generation_config_ready(self.config):
+            try:
+                self.llm_client = LLMGenerationClient.from_config(self.config)
+                if not self.llm_client.is_ready:
+                    self.llm_client = None
             except Exception as exc:
-                logger.warning("Gemini client unavailable for Copilot: %s", exc)
-                self.gemini_client = None
+                logger.warning("LLM generation client unavailable for Copilot: %s", exc)
+                self.llm_client = None
+        if self.llm_client is not None:
+            self.generation_model = self.llm_client.model
 
         # Per-patient assessment history (newest last)
         self._assessments: Dict[str, List[ClinicalAssessment]] = defaultdict(list)
@@ -334,7 +337,7 @@ class ClinicalCopilotService:
 
     @property
     def is_generation_ready(self) -> bool:
-        return self.gemini_client is not None
+        return self.llm_client is not None and self.llm_client.is_ready
 
     def get_status(self, patient_id: str) -> CopilotStatus:
         pid = str(patient_id).strip()
@@ -512,7 +515,7 @@ class ClinicalCopilotService:
                     return assessment
 
                 prompt = self._build_assessment_prompt(snapshot, evidence)
-                raw_text = await self._call_gemini(prompt)
+                raw_text = await self._call_llm(prompt)
                 assessment = self._parse_assessment_response(
                     raw_text=raw_text,
                     snapshot=snapshot,
@@ -594,15 +597,10 @@ class ClinicalCopilotService:
         if len(history) > 30:
             del history[0 : len(history) - 30]
 
-    async def _call_gemini(self, prompt: str) -> str:
-        async def _invoke():
-            response = await self.gemini_client.aio.models.generate_content(
-                model=self.generation_model,
-                contents=prompt,
-            )
-            return getattr(response, "text", "") or ""
-
-        return await asyncio.wait_for(_invoke(), timeout=self.llm_timeout_seconds)
+    async def _call_llm(self, prompt: str) -> str:
+        return await self.llm_client.generate(
+            prompt, timeout=self.llm_timeout_seconds
+        )
 
     def _build_assessment_prompt(
         self,
@@ -800,7 +798,7 @@ Return ONLY valid JSON matching this exact structure:
         )
 
         try:
-            answer_text = (await self._call_gemini(prompt)).strip()
+            answer_text = (await self._call_llm(prompt)).strip()
             now_iso = datetime.now(timezone.utc).isoformat()
             history.append(
                 CopilotChatMessage(

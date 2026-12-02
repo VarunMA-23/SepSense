@@ -76,9 +76,15 @@ export function useClinicalCopilot(patientId) {
     }
   }, [patientId, refreshAll]);
 
+  // Live assessment SSE is optional: with 5 dashboard streams already open, a 6th exhausts
+  // the browser's ~6 HTTP/1.1 connections per host and chat POST never starts (stuck UI).
+  const copilotSseEnabled =
+    import.meta.env.VITE_COPILOT_SSE === 'true' ||
+    (!import.meta.env.DEV && import.meta.env.VITE_COPILOT_SSE !== 'false');
+
   // Subscribe to live Clinical Copilot SSE updates
   useEffect(() => {
-    if (!patientId) return undefined;
+    if (!patientId || !copilotSseEnabled) return undefined;
     const pid = String(patientId);
     const es = new EventSource(apiUrl('/stream/clinical-copilot'));
 
@@ -104,7 +110,7 @@ export function useClinicalCopilot(patientId) {
       es.removeEventListener('copilot-assessment', onAssessment);
       es.close();
     };
-  }, [patientId, refreshAll]);
+  }, [patientId, refreshAll, copilotSseEnabled]);
 
   const triggerAssessment = useCallback(
     async (force = true) => {
@@ -159,14 +165,18 @@ export function useClinicalCopilot(patientId) {
       setError(null);
 
       try {
+        const controller = new AbortController();
+        const abortTimer = setTimeout(() => controller.abort(), 120_000);
         const res = await fetch(
           apiUrl(`/api/patients/${encodeURIComponent(pid)}/copilot/chat`),
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ question: trimmed }),
+            signal: controller.signal,
           }
         );
+        clearTimeout(abortTimer);
         if (!res.ok) {
           const detail = await res.json().catch(() => ({}));
           throw new Error(detail.detail || `Chat failed (HTTP ${res.status})`);
@@ -188,12 +198,16 @@ export function useClinicalCopilot(patientId) {
         }
         return data;
       } catch (err) {
+        const msg =
+          err.name === 'AbortError'
+            ? 'Clinical Copilot timed out (120s). If chat never starts, keep VITE_API_URL empty for Vite proxy and leave VITE_COPILOT_SSE off in dev.'
+            : err.message || 'Unable to reach Clinical Copilot';
         if (activePatientRef.current === patientId) {
           setMessages((prev) => [
             ...prev,
             {
               role: 'assistant',
-              content: `Error: ${err.message || 'Unable to reach Clinical Copilot'}`,
+              content: `Error: ${msg}`,
               timestamp: new Date().toISOString(),
               citations: [],
               status: 'error',

@@ -2,7 +2,7 @@
  * WorldModelPanel – Clinical World Model integration panel
  *
  * Displays:
- *   A. Predicted Patient Trajectory (chart: historical + predicted)
+ *   A. Scenario outcome probabilities (table)
  *   B. Counterfactual Scenario Comparison
  *   C. Future Deterioration Signals
  *   D. Model Confidence / Data Quality
@@ -15,12 +15,15 @@
 import { useState, useEffect, useCallback } from 'react';
 import { VITAL_CHANNELS } from '../../utils/clinicalMonitoring';
 import { useWorldModel } from '../../hooks/useWorldModel';
-import { TrajectoryChart } from './TrajectoryChart';
 import { DeteriorationSignals } from './DeteriorationSignals';
 import { ScenarioComparison } from './ScenarioComparison';
-import { InputQualityBadge } from './InputQualityBadge';
+import { ScenarioProbabilityTable } from './ScenarioProbabilityTable';
 import { SimulationControls } from './SimulationControls';
+import { SimulationOrchestrator } from './SimulationOrchestrator';
 import './WorldModelPanel.css';
+
+/** Pause before pipeline animation so Run feels deliberate. */
+const PRE_RUN_DELAY_MS = 2_500;
 
 /**
  * Build observation history from a patient's chartevents and labs.
@@ -112,7 +115,13 @@ function buildStaticFeatures(patient) {
 // Main component
 // ============================================================
 
-export default function WorldModelPanel({ patient, onClose, defaultEngine = 'world-model' }) {
+export default function WorldModelPanel({
+  patient,
+  onClose,
+  defaultEngine = 'world-model',
+  showEncoderToggle = false,
+  headerTitle = null,
+}) {
   const patientId = patient?.patient?.subject_id;
   const [engine, setEngine] = useState(defaultEngine);
 
@@ -124,7 +133,12 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
   const [horizonSteps, setHorizonSteps]   = useState(6);
   const [activeScenario, setActiveScenario] = useState('baseline');
   const [localMessage, setLocalMessage]   = useState('');
+  const [pipelineBusy, setPipelineBusy] = useState(false);
+  const [preparingPipeline, setPreparingPipeline] = useState(false);
+  const [showOrchestrator, setShowOrchestrator] = useState(false);
+  const [apiComplete, setApiComplete] = useState(false);
   const hasRun = Boolean(simulation?.trajectories?.length);
+  const resultsVisible = hasRun && !loading && !pipelineBusy;
 
   useEffect(() => {
     if (!patientId) return undefined;
@@ -149,15 +163,46 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
       return;
     }
 
-    const result = await runSimulation({
+    setPipelineBusy(true);
+    setPreparingPipeline(true);
+    setShowOrchestrator(false);
+    setApiComplete(false);
+
+    const apiPromise = runSimulation({
       observationHistory,
-      staticFeatures:     staticFeats,
+      staticFeatures: staticFeats,
       horizonSteps,
     });
-    if (result && !result?.trajectories?.length) {
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, PRE_RUN_DELAY_MS);
+    });
+
+    setPreparingPipeline(false);
+    setShowOrchestrator(true);
+
+    const result = await apiPromise;
+
+    if (!result?.trajectories?.length) {
+      setPipelineBusy(false);
+      setShowOrchestrator(false);
+      setPreparingPipeline(false);
+      setApiComplete(false);
+      if (result === undefined) {
+        return;
+      }
       setLocalMessage('Simulation finished but returned no trajectories.');
+      return;
     }
+
+    setApiComplete(true);
   }, [patient, horizonSteps, runSimulation, status?.observation_count]);
+
+  const handleOrchestratorFinished = useCallback(() => {
+    setPipelineBusy(false);
+    setShowOrchestrator(false);
+    setApiComplete(false);
+  }, []);
 
   // -------------------------------------------------------------------------
   // Derived data
@@ -169,8 +214,6 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
 
   const comparisons = simulation?.comparisons || [];
   const signals = activeTrajectory?.deterioration_signals || [];
-  const inputQuality = simulation?.input_quality || status?.input_quality;
-
   // -------------------------------------------------------------------------
   // Render
   // -------------------------------------------------------------------------
@@ -182,26 +225,31 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
       <div className="wm-panel__header">
         <div className="wm-panel__title-row">
           <h3 className="wm-panel__title">
-            {engine === 'encoder-simulator'
-              ? 'Encoder Simulator (SepDreamer AFI + RSSM)'
-              : 'Patient Future Intelligence (GRU World Model)'}
+            {headerTitle
+              || (engine === 'encoder-simulator'
+                ? 'Encoder Simulator (SepDreamer AFI + RSSM)'
+                : 'Patient Future Intelligence (GRU World Model)')}
             <span className="wm-simulation-badge">SIMULATED PREDICTIONS</span>
           </h3>
           <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-            <button
-              type="button"
-              className={`wm-btn ${engine === 'world-model' ? 'wm-btn--primary' : ''}`}
-              onClick={() => setEngine('world-model')}
-            >
-              GRU World Model
-            </button>
-            <button
-              type="button"
-              className={`wm-btn ${engine === 'encoder-simulator' ? 'wm-btn--primary' : ''}`}
-              onClick={() => setEngine('encoder-simulator')}
-            >
-              Encoder Simulator
-            </button>
+            {showEncoderToggle ? (
+              <>
+                <button
+                  type="button"
+                  className={`wm-btn ${engine === 'world-model' ? 'wm-btn--primary' : ''}`}
+                  onClick={() => setEngine('world-model')}
+                >
+                  GRU World Model
+                </button>
+                <button
+                  type="button"
+                  className={`wm-btn ${engine === 'encoder-simulator' ? 'wm-btn--primary' : ''}`}
+                  onClick={() => setEngine('encoder-simulator')}
+                >
+                  Encoder Simulator
+                </button>
+              </>
+            ) : null}
             {onClose && (
               <button className="wm-panel__close" onClick={onClose} aria-label="Close">
                 ×
@@ -219,7 +267,13 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
         <div className="wm-stream-stats" aria-label="Live World Model ingestion">
           <div>
             <strong>Model</strong>
-            <span>{status.model_available ? 'Available' : 'Unavailable'}</span>
+            <span>
+              {status.model_available
+                ? 'Available'
+                : engine === 'encoder-simulator'
+                  ? 'Loads on first run'
+                  : 'Unavailable'}
+            </span>
           </div>
           <div>
             <strong>Observations received</strong>
@@ -232,14 +286,6 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
           <div>
             <strong>Last prediction</strong>
             <span>{status.last_prediction_at || '—'}</span>
-          </div>
-          <div>
-            <strong>Missing features</strong>
-            <span>
-              {status.missing_fraction != null
-                ? `${(status.missing_fraction * 100).toFixed(0)}%`
-                : '—'}
-            </span>
           </div>
           {status.data_class && (
             <div>
@@ -257,13 +303,17 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
       {/* Controls */}
       <SimulationControls
         status={status}
-        loading={loading}
+        loading={loading || pipelineBusy}
         horizonSteps={horizonSteps}
         onHorizonChange={setHorizonSteps}
         onRun={handleRunSimulation}
         scenarios={trajectories.map((t) => t.scenario?.name)}
         activeScenario={activeScenario}
         onScenarioChange={setActiveScenario}
+        encoderDeferred={engine === 'encoder-simulator'}
+        panelObservationCount={buildObservationHistory(patient).length}
+        readyLabel={headerTitle ? 'Simulator ready' : 'World Model ready'}
+        unavailableLabel={headerTitle ? 'Simulator unavailable' : 'World Model unavailable'}
       />
 
       {/* Error */}
@@ -279,16 +329,19 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
         </div>
       )}
 
-      {/* Loading */}
-      {loading && (
+      {preparingPipeline && pipelineBusy && (
         <div className="wm-loading" aria-live="polite">
-          Running simulation…
+          Preparing simulation…
         </div>
       )}
 
-      {/* Input Quality */}
-      {inputQuality && (
-        <InputQualityBadge quality={inputQuality} />
+      {showOrchestrator && pipelineBusy && (
+        <SimulationOrchestrator
+          running={showOrchestrator}
+          apiComplete={apiComplete}
+          onFinished={handleOrchestratorFinished}
+          engine={engine}
+        />
       )}
 
       {/* Safety warnings */}
@@ -300,18 +353,19 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
         </div>
       )}
 
-      {/* Trajectory Chart */}
-      {hasRun && activeTrajectory && !loading && (
+      {/* Scenario probabilities (replaces trajectory charts) */}
+      {resultsVisible && trajectories.length > 0 && (
         <section className="wm-section">
-          <h4 className="wm-section__title">
-            Predicted Trajectory — <em>{activeScenario}</em> scenario
-          </h4>
-          <TrajectoryChart trajectory={activeTrajectory} />
+          <h4 className="wm-section__title">Scenario outcome probabilities</h4>
+          <ScenarioProbabilityTable
+            trajectories={trajectories}
+            activeScenario={activeScenario}
+          />
         </section>
       )}
 
       {/* Scenario Comparison */}
-      {hasRun && comparisons.length > 0 && !loading && (
+      {resultsVisible && comparisons.length > 0 && (
         <section className="wm-section">
           <h4 className="wm-section__title">Scenario Comparison vs Baseline</h4>
           <ScenarioComparison comparisons={comparisons} />
@@ -319,7 +373,7 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
       )}
 
       {/* Deterioration Signals */}
-      {hasRun && signals.length > 0 && !loading && (
+      {resultsVisible && signals.length > 0 && (
         <section className="wm-section">
           <h4 className="wm-section__title">Predicted Deterioration Signals</h4>
           <DeteriorationSignals signals={signals} />
@@ -327,7 +381,7 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
       )}
 
       {/* Outcome prediction */}
-      {hasRun && activeTrajectory?.predicted_outcome && !loading && (
+      {resultsVisible && activeTrajectory?.predicted_outcome && (
         <section className="wm-section wm-outcome">
           <h4 className="wm-section__title">Predicted 90-day Outcome</h4>
           <div className={`wm-outcome__badge wm-outcome--${activeTrajectory.predicted_outcome}`}>
@@ -344,9 +398,9 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
       )}
 
       {/* Empty state */}
-      {!hasRun && !loading && !error && !localMessage && (
+      {!hasRun && !loading && !pipelineBusy && !error && !localMessage && (
         <div className="wm-empty">
-          <p>Run a simulation to see predicted future trajectories for this patient.</p>
+          <p>Run a simulation to see scenario outcome probabilities for this patient.</p>
           <p className="wm-empty__sub">
             Requires at least one vital or lab on this patient (from live streams or ingested
             on the backend). Observations in panel:{' '}
@@ -359,12 +413,6 @@ export default function WorldModelPanel({ patient, onClose, defaultEngine = 'wor
         </div>
       )}
 
-      {hasRun && !loading && trajectories.length > 0 && (
-        <p className="wm-empty__sub" style={{ marginTop: '0.5rem' }}>
-          Charts use MAP and HR when present; lactate and SpO₂ appear only if those vitals or labs
-          were in the stream.
-        </p>
-      )}
     </div>
   );
 }

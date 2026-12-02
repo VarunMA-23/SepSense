@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { getApiUrl } from '../../config/api';
 import {
   buildVitalSeries,
   formatClinicalTime,
@@ -28,7 +29,22 @@ const WINDOW_OPTIONS = [
 export function PatientMonitorDetail({ patient, endTime, onClose }) {
   const [chartWindow, setChartWindow] = useState(180);
   const [detailTab, setDetailTab] = useState('monitoring');
+  const [encoderFeatureEnabled, setEncoderFeatureEnabled] = useState(false);
   const { getRecommendationForAlert, isConnected: recStreamConnected } = useRecommendations();
+
+  useEffect(() => {
+    const api = getApiUrl();
+    fetch(`${api}/health`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => setEncoderFeatureEnabled(data?.encoder_simulator_enabled === true))
+      .catch(() => setEncoderFeatureEnabled(false));
+  }, []);
+
+  useEffect(() => {
+    if (!encoderFeatureEnabled && detailTab === 'encoder-simulator') {
+      setDetailTab('world-model');
+    }
+  }, [encoderFeatureEnabled, detailTab]);
   const chartEnd =
     patientChartEndTime(patient, endTime) || patientLastEventTime(patient) || endTime;
   const vitals = buildVitalSeries(patient.chartevents);
@@ -102,16 +118,18 @@ export function PatientMonitorDetail({ patient, endTime, onClose }) {
             className={detailTab === 'world-model' ? 'active' : ''}
             onClick={() => setDetailTab('world-model')}
           >
-            World Model
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={detailTab === 'encoder-simulator' ? 'active' : ''}
-            onClick={() => setDetailTab('encoder-simulator')}
-          >
             Encoder Simulator
           </button>
+          {encoderFeatureEnabled ? (
+            <button
+              type="button"
+              role="tab"
+              className={detailTab === 'encoder-simulator' ? 'active' : ''}
+              onClick={() => setDetailTab('encoder-simulator')}
+            >
+              Encoder Simulator
+            </button>
+          ) : null}
           <button
             type="button"
             role="tab"
@@ -123,9 +141,20 @@ export function PatientMonitorDetail({ patient, endTime, onClose }) {
         </div>
 
         {detailTab === 'world-model' ? (
-          <WorldModelPanel key={`wm-${patient.patient?.subject_id}`} patient={patient} defaultEngine="world-model" />
+          <WorldModelPanel
+            key={`wm-${patient.patient?.subject_id}`}
+            patient={patient}
+            defaultEngine="world-model"
+            showEncoderToggle={encoderFeatureEnabled}
+            headerTitle="Encoder Simulator"
+          />
         ) : detailTab === 'encoder-simulator' ? (
-          <WorldModelPanel key={`enc-${patient.patient?.subject_id}`} patient={patient} defaultEngine="encoder-simulator" />
+          <WorldModelPanel
+            key={`enc-${patient.patient?.subject_id}`}
+            patient={patient}
+            defaultEngine="encoder-simulator"
+            showEncoderToggle={encoderFeatureEnabled}
+          />
         ) : detailTab === 'copilot' ? (
           <ClinicalCopilotPanel key={patient.patient?.subject_id} patient={patient} />
         ) : (
@@ -139,9 +168,7 @@ export function PatientMonitorDetail({ patient, endTime, onClose }) {
             {risk.sofa != null ? <span> · SOFA {risk.sofa}</span> : null}
             <time> · {formatClinicalTime(risk.time)}</time>
           </div>
-        ) : (
-          <p className="pmd-risk none">No sepsis alerts received for this patient.</p>
-        )}
+        ) : null}
 
         {risk ? (
           <section className="pmd-rag" aria-label="Clinical recommendations">

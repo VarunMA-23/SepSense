@@ -84,6 +84,31 @@
 
 /* Scenario Comparison */
 .sc-wrap { overflow-x: auto; }
+
+.sp-table__row--active {
+  background: #eff6ff;
+}
+.sp-table__active-tag {
+  margin-left: 6px;
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: #1d4ed8;
+}
+.sp-table__outcome {
+  font-size: 0.78rem;
+}
+.sp-risk {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  text-transform: uppercase;
+}
+.sp-risk--low { background: #f0fdf4; color: #15803d; }
+.sp-risk--moderate { background: #fff7ed; color: #c2410c; }
+.sp-risk--high { background: #fef2f2; color: #b91c1c; }
+.sp-risk--critical { background: #450a0a; color: #fecaca; }
 .sc-table {
   width: 100%;
   border-collapse: collapse;
@@ -187,4 +212,171 @@
 .sc-run-btn:disabled {
   background: #93c5fd;
   cursor: not-allowed;
+}
+
+/* Simulation pipeline orchestrator (n8n-style) */
+.wm-orchestrator {
+  margin: 1rem 0;
+  padding: 1rem 1.1rem;
+  border: 1px solid #dbeafe;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #f8fafc 0%, #eff6ff 100%);
+}
+
+.wm-orch-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.85rem;
+}
+.wm-orch-header__title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #1e3a8a;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.wm-orch-header__badge {
+  font-size: 0.62rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.wm-orch-tree {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+
+.wm-orch-seq {
+  width: 100%;
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.wm-orch-node {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 2px solid #e5e7eb;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  transition: border-color 0.25s, box-shadow 0.25s, transform 0.25s;
+}
+.wm-orch-node--active {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+  transform: scale(1.02);
+}
+.wm-orch-node--done {
+  border-color: #86efac;
+  background: #f0fdf4;
+}
+.wm-orch-node--pending {
+  opacity: 0.72;
+}
+
+.wm-orch-node__icon {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  color: #64748b;
+}
+.wm-orch-node--active .wm-orch-node__icon { color: #2563eb; }
+.wm-orch-node--done .wm-orch-node__icon { color: #15803d; }
+
+.wm-orch-node__label {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+.wm-orch-node__detail {
+  display: block;
+  font-size: 0.68rem;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.wm-orch-connector {
+  position: relative;
+  width: 3px;
+  height: 22px;
+  background: #cbd5e1;
+  margin: 2px 0;
+  overflow: hidden;
+}
+.wm-orch-connector--flow {
+  background: linear-gradient(180deg, #93c5fd, #3b82f6);
+}
+.wm-orch-connector--flow .wm-orch-pulse {
+  display: block;
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 8px;
+  background: #fff;
+  border-radius: 2px;
+  opacity: 0.85;
+  animation: wm-orch-flow 0.9s ease-in-out infinite;
+}
+.wm-orch-pulse { display: none; }
+
+@keyframes wm-orch-flow {
+  0% { top: -10px; opacity: 0; }
+  40% { opacity: 1; }
+  100% { top: 26px; opacity: 0; }
+}
+
+.wm-orch-fan {
+  width: 100%;
+  margin: 0.35rem 0;
+}
+.wm-orch-fan__title {
+  text-align: center;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #475569;
+  margin: 0.25rem 0 0.5rem;
+}
+.wm-orch-fan__row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+.wm-orch-scenario-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.wm-orch-scenario-col .wm-orch-node {
+  padding: 8px;
+  font-size: 0.7rem;
+}
+.wm-orch-scenario-col .wm-orch-node__label {
+  font-size: 0.68rem;
+  word-break: break-word;
+}
+.wm-orch-scenario-col .wm-orch-node__detail {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .wm-orch-fan__row {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }

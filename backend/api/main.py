@@ -52,8 +52,9 @@ from .world_model_routes import (
 )
 from .copilot_bridge import StreamingCopilotBridge
 from .copilot_routes import router as copilot_router, set_copilot_services
-from ml.world_model.service import WorldModelService
+from ml.world_model.encoder_config import encoder_simulator_active, encoder_simulator_mode
 from ml.world_model.encoder_simulator import EncoderSimulatorService
+from ml.world_model.service import WorldModelService
 from rag.patient_context import PatientContextEngine
 from rag.clinical_copilot import ClinicalCopilotService
 
@@ -121,20 +122,33 @@ async def lifespan(app: FastAPI):
                 wm_exc,
             )
 
-        # Initialize SepDreamer Encoder Simulator (shares state store with WorldModelService)
-        encoder_simulator_service = EncoderSimulatorService(
-            shared_state_store=world_model_service._state_store
-        )
-        try:
-            await encoder_simulator_service.initialize()
+        # SepDreamer Encoder (optional; GRU World Model above is unaffected).
+        encoder_mode = encoder_simulator_mode()
+        if encoder_simulator_active():
+            encoder_simulator_service = EncoderSimulatorService(
+                shared_state_store=world_model_service._state_store
+            )
             wm_set_encoder_simulator(encoder_simulator_service)
-            if encoder_simulator_service.is_available:
-                logger.info("✅ Encoder Simulator (SepDreamer) loaded")
+
+            async def _encoder_startup_task() -> None:
+                try:
+                    await encoder_simulator_service.ensure_initialized()
+                    if encoder_simulator_service.is_available:
+                        logger.info("✅ Encoder Simulator (SepDreamer) loaded")
+                    else:
+                        logger.info("ℹ️  Encoder Simulator checkpoint not found (optional)")
+                except Exception as enc_exc:
+                    logger.warning("⚠️  Encoder Simulator failed to initialize: %s", enc_exc)
+
+            if encoder_mode == "enabled":
+                asyncio.create_task(_encoder_startup_task())
+                logger.info("Encoder Simulator preloading in background (mode=enabled)")
             else:
-                logger.info("ℹ️  Encoder Simulator checkpoint not found (optional)")
-        except Exception as enc_exc:
-            wm_set_encoder_simulator(encoder_simulator_service)
-            logger.warning("⚠️  Encoder Simulator failed to initialize: %s", enc_exc)
+                logger.info("Encoder Simulator registered (mode=lazy; loads on first encoder API)")
+        else:
+            wm_set_encoder_simulator(None)
+            encoder_simulator_service = None
+            logger.info("Encoder Simulator disabled (SEPSENSE_ENCODER_SIMULATOR_ENABLED=false)")
 
         logger.info("Initializing unified Kafka consumer...")
         unified_consumer = UnifiedConsumer(settings)
@@ -285,6 +299,8 @@ async def health_check():
         "copilot_enabled": clinical_copilot_service is not None,
         "copilot_sse_clients": len(unified_consumer.copilot_sse_queues) if unified_consumer else 0,
         "world_model": wm_stats,
+        "encoder_simulator_mode": encoder_simulator_mode(),
+        "encoder_simulator_enabled": encoder_simulator_active(),
     }
 
 

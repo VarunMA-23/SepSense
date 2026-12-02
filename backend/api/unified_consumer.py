@@ -133,11 +133,17 @@ class UnifiedConsumer:
 
         # Initialize RAG module (optional - won't break if it fails)
         self.rag_module = None
-        if settings.rag_enabled and settings.gemini_api_key:
+        from rag.config import rag_generation_config_ready
+
+        if settings.rag_enabled and rag_generation_config_ready():
             try:
+                from rag.config import load_rag_config
+
+                rag_cfg = load_rag_config()
                 self.rag_module = RAGModule(
                     kafka_config=kafka_config,
                     gemini_api_key=settings.gemini_api_key,
+                    rag_config=rag_cfg,
                     probability_threshold=settings.rag_probability_threshold,
                     chroma_persist_directory=settings.chroma_persist_directory,
                     chroma_collection_name=settings.chroma_collection_name,
@@ -151,7 +157,9 @@ class UnifiedConsumer:
             except Exception as e:
                 logger.warning(f"⚠️  RAG module initialization failed: {e}. Continuing without RAG recommendations.")
         else:
-            logger.info("RAG module disabled (set rag_enabled and GEMINI_API_KEY / gemini in rag_config)")
+            logger.info(
+                "RAG module disabled (set rag_enabled and GROQ_API_KEY or GEMINI_API_KEY)"
+            )
 
     @staticmethod
     def _load_kafka_config_dict():

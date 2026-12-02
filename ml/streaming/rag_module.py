@@ -13,9 +13,8 @@ import uuid
 from datetime import datetime
 from typing import Dict, List, Optional
 from confluent_kafka import Producer
-from google import genai
-
 from rag.embedding_service import create_embedding_service
+from rag.llm_generation import LLMGenerationClient
 from rag.vector_store import ChromaGuidelineStore
 from backend.api.models import (
     ClinicalRecommendation,
@@ -43,7 +42,8 @@ class RAGModule:
     def __init__(
         self,
         kafka_config: dict,
-        gemini_api_key: str,
+        gemini_api_key: str = "",
+        rag_config: Optional[dict] = None,
         probability_threshold: float = 0.5,
         chroma_persist_directory: str = "_data/chroma_db",
         chroma_collection_name: str = "sepsis_guidelines_minilm",
@@ -93,11 +93,25 @@ class RAGModule:
             raise
 
         try:
-            self.gemini_client = genai.Client(api_key=gemini_api_key)
-            self.generation_model = generation_model
-            logger.info(f"Initialized Gemini generation model: {self.generation_model}")
+            gen_cfg = dict(rag_config or {})
+            if gemini_api_key and not gen_cfg.get("gemini_api_key"):
+                if str(gemini_api_key).startswith("gsk_"):
+                    gen_cfg.setdefault("groq_api_key", gemini_api_key)
+                    gen_cfg.setdefault("generation_provider", "groq")
+                else:
+                    gen_cfg.setdefault("gemini_api_key", gemini_api_key)
+            gen_cfg.setdefault("generation_model", generation_model)
+            self.llm_client = LLMGenerationClient.from_config(gen_cfg)
+            if not self.llm_client.is_ready:
+                raise RuntimeError("LLM generation client not configured")
+            self.generation_model = self.llm_client.model
+            logger.info(
+                "Initialized RAG generation (%s): %s",
+                self.llm_client.provider,
+                self.generation_model,
+            )
         except Exception as e:
-            logger.error(f"Failed to initialize Gemini client: {e}")
+            logger.error(f"Failed to initialize LLM generation client: {e}")
             raise
 
         # Kafka producer for clinical-recommendations
@@ -233,15 +247,11 @@ class RAGModule:
             sofa_score=sofa_score
         )
 
-        # Generate recommendation using Gemini
-        response = await self.gemini_client.aio.models.generate_content(
-            model=self.generation_model,
-            contents=prompt
-        )
+        raw_text = await self.llm_client.generate(prompt)
 
         # Parse structured response
         recommendation = self._parse_gemini_response(
-            response=response,
+            response=raw_text,
             subject_id=subject_id,
             hadm_id=hadm_id,
             probability=probability,
@@ -319,11 +329,12 @@ Return ONLY valid JSON, no additional text."""
         alert_time: str,
         evidence_sources: List[Dict]
     ) -> ClinicalRecommendation:
-        """Parse Gemini response into ClinicalRecommendation model"""
+        """Parse LLM JSON response into ClinicalRecommendation model"""
         try:
-            # Extract JSON from response
-            response_text = response.text.strip()
-            # Remove markdown code blocks if present
+            if isinstance(response, str):
+                response_text = response.strip()
+            else:
+                response_text = (getattr(response, "text", None) or "").strip()
             if response_text.startswith("```json"):
                 response_text = response_text.split("```json")[1].split("```")[0].strip()
             elif response_text.startswith("```"):

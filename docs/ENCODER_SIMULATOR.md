@@ -8,6 +8,14 @@ SepSense integrates **Encoder Simulator**, a second predictive World Model engin
 - **Dataset:** Extracted locally from `_data/mimic_demo.db` (140 ICU stays → **95 sepsis episodes** after preprocessing Steps 1–7) using `SepDreamer-main/src/data_extraction/extract_sqlite_demo.py`.
 - **Note on Prototype Scope:** Because the model was trained for **200 epochs** on the 95-episode local demo database (`_data/mimic_demo.db`), it is intended for local pipeline demonstration and counterfactual UI comparison rather than clinical deployment.
 
+## Environment
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `SEPSENSE_ENCODER_SIMULATOR_ENABLED` | `true` | `false` skips load at API startup (avoids macOS hangs after GRU load); weights load on first `/encoder-simulator/` request |
+| `SEPSENSE_ENCODER_SIMULATOR_CKPT` | — | Override path to `wm_*.pt` |
+| `SEPSENSE_ENCODER_SIMULATOR_DATA` | — | Override dir with `column_config.pkl` / `normalization.pkl` |
+
 ## Architecture & Integration
 
 - **Backend Service:** `ml/world_model/encoder_simulator.py` (`EncoderSimulatorService`)

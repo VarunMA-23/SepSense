@@ -40,6 +40,9 @@ class StreamingCopilotBridge:
             if reassess_interval_seconds is not None
             else float(os.getenv("COPILOT_REASSESS_INTERVAL_SECONDS", "15.0"))
         )
+        self.auto_reassess_enabled = os.getenv(
+            "COPILOT_AUTO_REASSESS_ENABLED", "true"
+        ).strip().lower() in ("1", "true", "yes")
 
         self._pending_tasks: Dict[str, asyncio.Task] = {}
         self._last_reassess_at: Dict[str, float] = {}
@@ -80,6 +83,8 @@ class StreamingCopilotBridge:
             self._maybe_schedule_reassessment(pid)
 
     def _maybe_schedule_reassessment(self, patient_id: str) -> None:
+        if not self.auto_reassess_enabled:
+            return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:

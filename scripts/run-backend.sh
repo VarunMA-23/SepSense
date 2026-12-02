@@ -14,4 +14,10 @@ fi
 export PYTHONFAULTHANDLER=1
 export SEPSENSE_KAFKA_LIVE_ONLY="${SEPSENSE_KAFKA_LIVE_ONLY:-true}"
 export SEPSENSE_KAFKA_OFFSET_RESET="${SEPSENSE_KAFKA_OFFSET_RESET:-latest}"
+
+if [[ "${SEPSENSE_PRELOAD_MODELS:-}" =~ ^(1|true|yes)$ ]]; then
+  echo "SEPSENSE_PRELOAD_MODELS set — verifying weights before uvicorn..."
+  .venv/bin/python scripts/preload-world-models.py
+fi
+
 exec .venv/bin/uvicorn backend.api.main:app --host 127.0.0.1 --port 8000

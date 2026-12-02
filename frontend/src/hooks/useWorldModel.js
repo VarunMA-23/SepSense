@@ -14,6 +14,8 @@ import { getApiUrl } from '../config/api';
 
 const API = getApiUrl();
 const SIMULATE_TIMEOUT_MS = 120_000;
+/** SepDreamer first run loads wm_*.pt inside the same request (can exceed 2 min on Mac). */
+const ENCODER_SIMULATE_TIMEOUT_MS = 360_000;
 
 function formatApiError(data, fallback) {
   const detail = data?.detail;
@@ -91,7 +93,9 @@ export const useWorldModel = (patientId, engine = 'world-model') => {
     }
     const controller = new AbortController();
     abortRef.current = controller;
-    const timeoutId = setTimeout(() => controller.abort(), SIMULATE_TIMEOUT_MS);
+    const timeoutMs =
+      routePrefix === 'encoder-simulator' ? ENCODER_SIMULATE_TIMEOUT_MS : SIMULATE_TIMEOUT_MS;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
     setLoading(true);
     setError(null);
@@ -136,8 +140,11 @@ export const useWorldModel = (patientId, engine = 'world-model') => {
     } catch (err) {
       if (err.name === 'AbortError') {
         setError(
-          'Simulation timed out or was cancelled. Live vitals may be contending with the '
-          + 'World Model worker — retry in a few seconds, or restart the backend after updating.',
+          routePrefix === 'encoder-simulator'
+            ? 'Encoder simulation timed out (first run loads SepDreamer weights on the server — can take several minutes). '
+              + 'Wait until the backend log shows "Encoder Simulator loaded", then click Run again.'
+            : 'Simulation timed out or was cancelled. Live vitals may be contending with the '
+              + 'World Model worker — retry in a few seconds, or restart the backend after updating.',
         );
       } else {
         setError(err.message);
@@ -167,7 +174,7 @@ export const useWorldModel = (patientId, engine = 'world-model') => {
     } finally {
       setLoading(false);
     }
-  }, [patientKey]);
+  }, [patientKey, routePrefix]);
 
   return {
     status,

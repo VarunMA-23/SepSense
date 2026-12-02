@@ -41,6 +41,7 @@ dependencies = [
     "chromadb>=0.5.0",       # Local vector store for RAG
     "pdfplumber>=0.11.0",    # PDF text extraction
     "torch>=2.15.0",
+    "ruamel-yaml>=0.19.1",  # SepDreamer Encoder Simulator config load
 ]
 
 [tool.setuptools.packages.find]

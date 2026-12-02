@@ -20,16 +20,30 @@ export function SimulationControls({
   scenarios = [],
   activeScenario,
   onScenarioChange,
+  encoderDeferred = false,
+  panelObservationCount = 0,
+  readyLabel = 'World Model ready',
+  unavailableLabel = 'World Model unavailable',
 }) {
-  const modelAvailable = status?.model_available !== false;
+  const weightsReady = status?.model_available === true;
+  const serverObs = status?.observation_count ?? 0;
+  const hasObservations = serverObs > 0 || panelObservationCount > 0;
+  const canRun = weightsReady || (encoderDeferred && hasObservations);
+  const statusOk = weightsReady || (encoderDeferred && hasObservations);
 
   return (
     <div className="sc-controls">
       {/* Model availability indicator */}
       <div className="sc-controls__status">
-        <span className={`sc-model-dot ${modelAvailable ? 'sc-model-dot--ok' : 'sc-model-dot--err'}`} />
+        <span className={`sc-model-dot ${statusOk ? 'sc-model-dot--ok' : 'sc-model-dot--err'}`} />
         <span className="sc-model-label">
-          {modelAvailable ? 'World Model ready' : 'World Model unavailable'}
+          {weightsReady
+            ? readyLabel
+            : encoderDeferred && hasObservations
+              ? (status?.warnings?.some((w) => /loading sepdreamer/i.test(w))
+                  ? 'Loading encoder weights (first run, ~1–5 min)…'
+                  : 'Encoder loads on first run (allow up to 6 min)')
+              : unavailableLabel}
         </span>
         {status?.observation_count != null && (
           <span className="sc-obs-count">
@@ -79,7 +93,7 @@ export function SimulationControls({
       <button
         className="sc-run-btn"
         onClick={onRun}
-        disabled={loading || !modelAvailable}
+        disabled={loading || !canRun}
         aria-busy={loading}
       >
         {loading ? 'Simulating…' : 'Run simulation'}

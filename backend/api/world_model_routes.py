@@ -19,6 +19,8 @@ from __future__ import annotations
 import logging
 from typing import List, Optional
 
+from ml.world_model.encoder_config import encoder_simulator_active
+
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from ml.world_model.safety import SafetyViolation
@@ -48,10 +50,16 @@ def set_service(service: WorldModelService) -> None:
     _service_instance = service
 
 
-def set_encoder_simulator(service: EncoderSimulatorService) -> None:
+def set_encoder_simulator(service: Optional[EncoderSimulatorService]) -> None:
     """Called once at application startup to register the Encoder Simulator service."""
     global _encoder_sim_instance
     _encoder_sim_instance = service
+
+
+_ENCODER_DISABLED_MSG = (
+    "Encoder Simulator is disabled (SEPSENSE_ENCODER_SIMULATOR_ENABLED=false). "
+    "Use the World Model tab (GRU)."
+)
 
 
 def get_service() -> WorldModelService:
@@ -64,12 +72,20 @@ def get_service() -> WorldModelService:
 
 
 def get_encoder_simulator() -> EncoderSimulatorService:
+    if not encoder_simulator_active():
+        raise HTTPException(status_code=503, detail=_ENCODER_DISABLED_MSG)
     if _encoder_sim_instance is None:
         raise HTTPException(
             status_code=503,
-            detail="Encoder Simulator service not initialized."
+            detail="Encoder Simulator service not initialized.",
         )
     return _encoder_sim_instance
+
+
+async def get_encoder_simulator_ready() -> EncoderSimulatorService:
+    service = get_encoder_simulator()
+    await service.ensure_initialized()
+    return service
 
 
 # ---------------------------------------------------------------------------
@@ -278,7 +294,7 @@ async def encoder_simulator_status(
 async def encoder_simulator_predict(
     patient_id: str = Path(...),
     request: TrajectoryRequest = ...,
-    service: EncoderSimulatorService = Depends(get_encoder_simulator),
+    service: EncoderSimulatorService = Depends(get_encoder_simulator_ready),
 ) -> TrajectoryResult:
     if patient_id != request.patient_id:
         raise HTTPException(
@@ -306,7 +322,7 @@ async def encoder_simulator_predict(
 async def encoder_simulator_simulate(
     patient_id: str = Path(...),
     request: SimulationRequest = ...,
-    service: EncoderSimulatorService = Depends(get_encoder_simulator),
+    service: EncoderSimulatorService = Depends(get_encoder_simulator_ready),
 ) -> SimulationResult:
     if patient_id != request.patient_id:
         raise HTTPException(
@@ -334,7 +350,7 @@ async def encoder_simulator_simulate(
 async def get_encoder_simulation(
     patient_id: str = Path(...),
     simulation_id: str = Path(...),
-    service: EncoderSimulatorService = Depends(get_encoder_simulator),
+    service: EncoderSimulatorService = Depends(get_encoder_simulator_ready),
 ) -> SimulationResult:
     result = service.get_simulation(simulation_id)
     if result is None:
